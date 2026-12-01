@@ -38,7 +38,7 @@ export default function ResultDisplay({ result, unit, onToggleUnit }: ResultDisp
         <WheelPressure bar={result.rear.bar} psi={result.rear.psi} title="Заднее колесо" unit={unit} />
       </div>
       <button
-        className="rounded border border-slate-600 p-2 text-sm text-slate-200"
+        className="rounded border border-app-border bg-app-surface p-2 text-sm text-app-text active:opacity-80"
         onClick={onToggleUnit}
         type="button"
       >
@@ -52,12 +52,12 @@ function WheelPressure({ title, bar, psi, unit }: WheelPressureProps) {
   const secondaryUnit: PressureUnit = unit === 'bar' ? 'psi' : 'bar'
 
   return (
-    <div className="rounded border border-slate-700 p-3">
-      <p className="text-sm text-slate-400">{title}</p>
+    <div className="rounded border border-app-border bg-app-surface p-3">
+      <p className="text-sm text-app-muted">{title}</p>
       <p className="text-2xl font-bold">
         {formatPressure(bar, psi, unit)} {UNIT_LABELS[unit]}
       </p>
-      <p className="text-sm text-slate-400">
+      <p className="text-sm text-app-muted">
         {formatPressure(bar, psi, secondaryUnit)} {UNIT_LABELS[secondaryUnit]}
       </p>
     </div>

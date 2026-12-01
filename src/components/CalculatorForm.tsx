@@ -1,11 +1,20 @@
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import {
   BIKE_TYPE_OPTIONS,
   SURFACE_TYPE_OPTIONS,
+  TIRE_WIDTH_UNIT_OPTIONS,
   TUBE_TYPE_OPTIONS,
   WHEEL_DIAMETER_OPTIONS,
 } from '@/core/defaults'
-import type { CalculationInput, WheelSpec } from '@/types/calculator'
+import {
+  TIRE_WIDTH_STEP_INCHES,
+  TIRE_WIDTH_STEP_MM,
+  formatTireWidth,
+  parseTireWidthInput,
+  stepTireWidth,
+} from '@/core/tireWidth'
+import { triggerHapticImpact } from '@/telegram/webApp'
+import type { CalculationInput, TireWidthUnit, WheelSpec } from '@/types/calculator'
 
 /**
  * Minimalist input form for the pressure calculator (Stage 1).
@@ -13,12 +22,20 @@ import type { CalculationInput, WheelSpec } from '@/types/calculator'
  * The form is controlled: every edit is reported through `onChange` as a new
  * immutable `CalculationInput`. The only local state is the raw text of number
  * inputs, so partially typed values (e.g. `72.`) stay editable.
+ *
+ * Tire width is always stored in millimetres; `tireWidthUnit` only changes how
+ * it is displayed and stepped (`мм` / `дюймы`), so toggling the unit never
+ * rewrites or rounds the stored value.
  */
 
 interface CalculatorFormProps {
   value: CalculationInput
+  tireWidthUnit: TireWidthUnit
   onChange: (next: CalculationInput) => void
+  onTireWidthUnitChange: (unit: TireWidthUnit) => void
   onSubmit: () => void
+  /** Rendered right above the submit button — a fresh result pushes the button down. */
+  children?: ReactNode
 }
 
 interface NumberFieldProps {
@@ -43,23 +60,31 @@ interface SelectFieldProps<TValue extends string> {
   onChange: (next: TValue) => void
 }
 
-const TIRE_WIDTH_MIN_MM = 18
-const TIRE_WIDTH_MAX_MM = 120
-
-/** Step applied by the − / + buttons of every numeric field. */
+/** Step applied by the − / + buttons of every numeric field except the width. */
 const STEPPER_STEP = 0.5
 
 const FIELD_CLASS = 'flex flex-col gap-1'
-const LABEL_CLASS = 'text-sm text-slate-300'
-const STEPPER_LABEL_CLASS = 'text-center text-sm text-slate-300'
-const CONTROL_CLASS = 'w-full rounded border border-slate-600 bg-slate-900 p-2 text-slate-100'
+const LABEL_CLASS = 'text-sm text-app-muted'
+const STEPPER_LABEL_CLASS = 'text-center text-sm text-app-muted'
+const CONTROL_CLASS = 'w-full rounded border border-app-border bg-app-surface p-2 text-app-text'
 const STEPPER_BUTTON_CLASS =
-  'h-10 w-10 rounded border border-slate-600 bg-slate-800 text-lg leading-none text-slate-100 active:bg-slate-700'
+  'h-10 w-10 rounded border border-app-border bg-app-surface text-lg leading-none text-app-text active:opacity-70'
 const STEPPER_INPUT_CLASS =
-  'h-10 w-20 rounded border border-slate-600 bg-slate-900 text-center font-medium text-slate-100'
-const GROUP_TITLE_CLASS = 'text-xs font-semibold tracking-wide text-slate-400 uppercase'
+  'h-10 w-20 rounded border border-app-border bg-app-surface text-center font-medium text-app-text'
+const GROUP_TITLE_CLASS = 'text-xs font-semibold tracking-wide text-app-muted uppercase'
+const UNIT_TOGGLE_CLASS = 'flex overflow-hidden rounded border border-app-border'
+const UNIT_TOGGLE_BUTTON_BASE_CLASS = 'px-2 py-0.5 text-xs'
+const UNIT_TOGGLE_ACTIVE_CLASS = `${UNIT_TOGGLE_BUTTON_BASE_CLASS} bg-app-accent text-app-accent-text`
+const UNIT_TOGGLE_INACTIVE_CLASS = `${UNIT_TOGGLE_BUTTON_BASE_CLASS} bg-app-surface text-app-muted active:opacity-70`
 
-export default function CalculatorForm({ value, onChange, onSubmit }: CalculatorFormProps) {
+export default function CalculatorForm({
+  value,
+  tireWidthUnit,
+  onChange,
+  onTireWidthUnitChange,
+  onSubmit,
+  children,
+}: CalculatorFormProps) {
   /** Stage 1: both wheels share the same diameter, width and tube type. */
   const updateWheels = (patch: Partial<WheelSpec>) => {
     onChange({
@@ -107,13 +132,13 @@ export default function CalculatorForm({ value, onChange, onSubmit }: Calculator
           onChange={(gearWeightKg) => onChange({ ...value, gearWeightKg })}
           value={value.gearWeightKg}
         />
-        <NumberField
+        <TireWidthField
           id="tire-width"
-          label="Ширина покрышки, мм"
-          max={TIRE_WIDTH_MAX_MM}
-          min={TIRE_WIDTH_MIN_MM}
+          label="Ширина покрышки"
           onChange={(tireWidthMm) => updateWheels({ tireWidthMm })}
-          value={value.bike.frontWheel.tireWidthMm}
+          onUnitChange={onTireWidthUnitChange}
+          tireWidthMm={value.bike.frontWheel.tireWidthMm}
+          unit={tireWidthUnit}
         />
       </div>
       <div className="flex flex-col gap-3">
@@ -147,7 +172,11 @@ export default function CalculatorForm({ value, onChange, onSubmit }: Calculator
           value={value.surface}
         />
       </div>
-      <button className="rounded border border-slate-500 bg-slate-800 p-2 font-medium" type="submit">
+      {children}
+      <button
+        className="rounded bg-app-accent p-2 font-medium text-app-accent-text active:opacity-80"
+        type="submit"
+      >
         Рассчитать
       </button>
     </form>
@@ -172,6 +201,10 @@ function NumberField({ id, label, value, min, max, onChange }: NumberFieldProps)
     const next = clampAndRound(value + delta, min, max)
     setDraft({ text: toDraft(next), value: next })
     onChange(next)
+    if (next !== value) {
+      // Light tap per successful step; silent no-op outside Telegram.
+      triggerHapticImpact('light')
+    }
   }
 
   return (
@@ -213,6 +246,129 @@ function NumberField({ id, label, value, min, max, onChange }: NumberFieldProps)
     </div>
   )
 }
+interface TireWidthFieldProps {
+  id: string
+  label: string
+  tireWidthMm: number
+  unit: TireWidthUnit
+  onChange: (tireWidthMm: number) => void
+  onUnitChange: (unit: TireWidthUnit) => void
+}
+
+/** Raw text of the width input paired with the value and unit it was typed for. */
+interface TireWidthDraft {
+  readonly text: string
+  readonly tireWidthMm: number
+  readonly unit: TireWidthUnit
+}
+
+/**
+ * Tire width input with a compact `мм | дюймы` toggle.
+ *
+ * The model value stays in millimetres: the unit only decides the displayed
+ * text and the − / + step, so switching units is loss-free and never rewrites
+ * `tireWidthMm`. Only an actual number change (stepper or typing) converts.
+ */
+function TireWidthField({
+  id,
+  label,
+  tireWidthMm,
+  unit,
+  onChange,
+  onUnitChange,
+}: TireWidthFieldProps) {
+  const [draft, setDraft] = useState<TireWidthDraft>(() => ({
+    text: formatTireWidth(tireWidthMm, unit),
+    tireWidthMm,
+    unit,
+  }))
+
+  // Same guard as `NumberField`, extended with the unit: a replaced value
+  // (preset/reset) or a unit switch reformats the text from the stored mm.
+  const text =
+    draft.tireWidthMm === tireWidthMm && draft.unit === unit
+      ? draft.text
+      : formatTireWidth(tireWidthMm, unit)
+
+  /** − / + buttons: unit-aware step (1 mm / 0.05 in), stored back as mm. */
+  const stepBy = (direction: 1 | -1) => {
+    const step = unit === 'mm' ? TIRE_WIDTH_STEP_MM : TIRE_WIDTH_STEP_INCHES
+    const next = stepTireWidth(tireWidthMm, unit, direction * step)
+    setDraft({ text: formatTireWidth(next, unit), tireWidthMm: next, unit })
+    if (next !== tireWidthMm) {
+      onChange(next)
+      // Light tap per successful step; silent no-op outside Telegram.
+      triggerHapticImpact('light')
+    }
+  }
+
+  const handleUnitChange = (nextUnit: TireWidthUnit) => {
+    if (nextUnit === unit) {
+      return
+    }
+    // Only the display changes here: `tireWidthMm` is deliberately untouched.
+    triggerHapticImpact('light')
+    onUnitChange(nextUnit)
+  }
+
+  return (
+    <div className={FIELD_CLASS}>
+      <div className="flex items-center justify-between gap-2">
+        <label className={LABEL_CLASS} htmlFor={id}>
+          {label}
+        </label>
+        <div aria-label="Единица ширины покрышки" className={UNIT_TOGGLE_CLASS} role="group">
+          {TIRE_WIDTH_UNIT_OPTIONS.map((option) => (
+            <button
+              aria-pressed={option.value === unit}
+              className={
+                option.value === unit ? UNIT_TOGGLE_ACTIVE_CLASS : UNIT_TOGGLE_INACTIVE_CLASS
+              }
+              key={option.value}
+              onClick={() => handleUnitChange(option.value)}
+              type="button"
+            >
+              {option.label}
+            </button>
+          ))}
+        </div>
+      </div>
+      <div className="flex items-center justify-center gap-2">
+        <button
+          aria-label={`Уменьшить: ${label}`}
+          className={STEPPER_BUTTON_CLASS}
+          onClick={() => stepBy(-1)}
+          type="button"
+        >
+          −
+        </button>
+        <input
+          className={STEPPER_INPUT_CLASS}
+          id={id}
+          inputMode="decimal"
+          onChange={(event) => {
+            const rawText = event.target.value
+            const next = parseTireWidthInput(rawText, unit, tireWidthMm)
+            setDraft({ text: rawText, tireWidthMm: next, unit })
+            onChange(next)
+          }}
+          type="text"
+          value={text}
+        />
+        <button
+          aria-label={`Увеличить: ${label}`}
+          className={STEPPER_BUTTON_CLASS}
+          onClick={() => stepBy(1)}
+          type="button"
+        >
+          +
+        </button>
+      </div>
+    </div>
+  )
+}
+
+
 
 function SelectField<TValue extends string>({
   id,

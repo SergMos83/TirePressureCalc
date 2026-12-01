@@ -1,17 +1,18 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import CalculatorForm from '@/components/CalculatorForm'
 import ResultDisplay from '@/components/ResultDisplay'
 import { APP_TITLE } from '@/core/appInfo'
 import { calculateTirePressure } from '@/core/calculator'
-import { DEFAULT_INPUT, DEFAULT_USER_STORAGE } from '@/core/defaults'
+import { DEFAULT_INPUT, DEFAULT_TIRE_WIDTH_UNIT, DEFAULT_USER_STORAGE } from '@/core/defaults'
 import { loadUserData, saveUserData } from '@/services/storage'
-import { initTelegramWebApp } from '@/telegram/webApp'
+import { initTelegramWebApp, triggerHapticNotification } from '@/telegram/webApp'
 import type {
   BikeProfile,
   BikeSetup,
   CalculationInput,
   PressureResult,
   PressureUnit,
+  TireWidthUnit,
   UserStorageSchema,
 } from '@/types/calculator'
 
@@ -23,15 +24,22 @@ import type {
  * result wiring. All domain math lives in `@/core/calculator`.
  */
 
-const CONTROL_CLASS = 'w-full rounded border border-slate-600 bg-slate-900 p-2 text-slate-100'
-const BUTTON_CLASS = 'flex-1 rounded border border-slate-600 p-2 text-sm text-slate-200'
-const COMPACT_BUTTON_CLASS = 'flex-1 rounded border border-slate-600 px-2 py-1 text-xs text-slate-200'
-const COMPACT_DANGER_BUTTON_CLASS = 'flex-1 rounded border border-red-500/60 px-2 py-1 text-xs text-red-300'
+// Colors come from the Telegram palette (`--tg-theme-*`, see `index.css`) with
+// desktop fallbacks, so the app follows the client's light/dark theme.
+const CONTROL_CLASS = 'w-full rounded border border-app-border bg-app-surface p-2 text-app-text'
+const BUTTON_CLASS =
+  'flex-1 rounded border border-app-border bg-app-surface p-2 text-sm text-app-text active:opacity-80'
+const COMPACT_BUTTON_CLASS =
+  'flex-1 rounded border border-app-border bg-app-surface px-2 py-1 text-xs text-app-text active:opacity-80'
+const COMPACT_DANGER_BUTTON_CLASS =
+  'flex-1 rounded border border-red-500/60 bg-app-surface px-2 py-1 text-xs text-red-500 active:opacity-80'
 
 function App() {
   const [userData, setUserData] = useState<UserStorageSchema>(DEFAULT_USER_STORAGE)
   const [input, setInput] = useState<CalculationInput>(() => createDefaultInput())
   const [result, setResult] = useState<PressureResult | null>(null)
+  // The result is rendered above the submit button, so it can be scrolled into view.
+  const resultRef = useRef<HTMLDivElement | null>(null)
 
   // Telegram SDK must be initialized outside of the render phase.
   useEffect(() => {
@@ -56,6 +64,7 @@ function App() {
   }, [])
 
   const unit: PressureUnit = userData.preferredUnit
+  const tireWidthUnit: TireWidthUnit = userData.preferredTireWidthUnit ?? DEFAULT_TIRE_WIDTH_UNIT
 
   const selectedBikeId = userData.lastSelectedBikeId
   const selectedBike = userData.savedBikes.find((bike) => bike.id === selectedBikeId) ?? null
@@ -73,13 +82,27 @@ function App() {
 
   const handleSubmit = () => {
     setResult(calculateTirePressure(input))
+    // Tactile confirmation that the result on screen is fresh.
+    triggerHapticNotification('success')
     // Persists riderWeightKg along with the unchanged preferredUnit and lastSelectedBikeId.
     persistUserData({ ...userData, riderWeightKg: input.riderWeightKg })
+    // The result sits above the button: bring it into view once the commit has painted.
+    requestAnimationFrame(() => {
+      resultRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+    })
   }
 
   const handleToggleUnit = () => {
     const nextUnit: PressureUnit = unit === 'bar' ? 'psi' : 'bar'
     persistUserData({ ...userData, preferredUnit: nextUnit })
+  }
+
+  /** Display-only preference: the stored tire width in mm is left untouched. */
+  const handleTireWidthUnitChange = (nextUnit: TireWidthUnit) => {
+    if (nextUnit === tireWidthUnit) {
+      return
+    }
+    persistUserData({ ...userData, preferredTireWidthUnit: nextUnit })
   }
 
   const handleSelectBike = (selectedId: string) => {
@@ -116,6 +139,8 @@ function App() {
       savedBikes: [...userData.savedBikes, bike],
       lastSelectedBikeId: bike.id,
     })
+    // The preset is now persisted (cloud storage in Telegram) — confirm it tactilely.
+    triggerHapticNotification('success')
   }
 
   /** Overwrites the selected preset with the current form state. */
@@ -176,7 +201,7 @@ function App() {
   }
 
   return (
-    <main className="mx-auto flex min-h-screen w-full max-w-md flex-col gap-4 bg-slate-900 p-4 text-slate-100">
+    <main className="mx-auto flex min-h-screen w-full max-w-md flex-col gap-4 bg-app-bg p-4 text-app-text">
       <h1 className="text-lg font-semibold">{APP_TITLE}</h1>
 
       <section className="flex flex-col gap-2">
@@ -215,9 +240,19 @@ function App() {
         )}
       </section>
 
-      <CalculatorForm onChange={handleInputChange} onSubmit={handleSubmit} value={input} />
-
-      <ResultDisplay onToggleUnit={handleToggleUnit} result={result} unit={unit} />
+      <CalculatorForm
+        onChange={handleInputChange}
+        onTireWidthUnitChange={handleTireWidthUnitChange}
+        onSubmit={handleSubmit}
+        tireWidthUnit={tireWidthUnit}
+        value={input}
+      >
+        {result !== null && (
+          <div className="scroll-mt-4" ref={resultRef}>
+            <ResultDisplay onToggleUnit={handleToggleUnit} result={result} unit={unit} />
+          </div>
+        )}
+      </CalculatorForm>
     </main>
   )
 }

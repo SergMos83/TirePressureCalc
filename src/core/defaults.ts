@@ -2,6 +2,7 @@ import type {
   BikeType,
   CalculationInput,
   SurfaceType,
+  TireWidthUnit,
   TubeType,
   UserStorageSchema,
   WheelDiameter,
@@ -40,10 +41,22 @@ export const TUBE_TYPE_OPTIONS: { value: TubeType; label: string }[] = [
 export const WHEEL_DIAMETER_OPTIONS: { value: WheelDiameter; label: string }[] = [
   { value: '700c', label: '700c (28")' },
   { value: '650b', label: '650b (27.5")' },
+  { value: '32', label: '32" (686 мм)' },
   { value: '29', label: '29"' },
   { value: '27.5', label: '27.5"' },
   { value: '26', label: '26"' },
+  { value: '24', label: '24" (507 мм)' },
+  { value: '20', label: '20" (406 мм)' },
 ]
+
+/** Toggle option for the tire width unit. */
+export const TIRE_WIDTH_UNIT_OPTIONS: { value: TireWidthUnit; label: string }[] = [
+  { value: 'mm', label: 'мм' },
+  { value: 'in', label: 'дюймы' },
+]
+
+/** Tire width unit shown on first launch (the stored width itself is always mm). */
+export const DEFAULT_TIRE_WIDTH_UNIT: TireWidthUnit = 'mm'
 
 /** Standard road preset shown on first launch. */
 export const DEFAULT_INPUT: CalculationInput = {
@@ -63,6 +76,7 @@ export const DEFAULT_USER_STORAGE: UserStorageSchema = {
   version: 1,
   riderWeightKg: 75,
   preferredUnit: 'bar',
+  preferredTireWidthUnit: DEFAULT_TIRE_WIDTH_UNIT,
   savedBikes: [],
   lastSelectedBikeId: null,
 }

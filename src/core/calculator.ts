@@ -63,10 +63,13 @@ const BIKE_TYPE_COEFFICIENTS: Record<BikeType, number> = {
 
 const WHEEL_DIAMETER_COEFFICIENTS: Record<WheelDiameter, number> = {
   '700c': 1,
+  '32': 0.94,
   '29': 0.98,
   '650b': 1.02,
   '27.5': 1.02,
   '26': 1.05,
+  '24': 1.12,
+  '20': 1.25,
 }
 
 /**

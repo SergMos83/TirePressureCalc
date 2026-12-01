@@ -1,1 +1,48 @@
 @import "tailwindcss";
+
+/* ---------------------------------------------------------------------------
+   Telegram theme.
+   `themeParams.bindCssVars()` writes the Mini App palette as inline styles on
+   <html>, so these `--tg-theme-*` declarations are only fallbacks for regular
+   desktop browsers (inline styles always win over `:root`).
+--------------------------------------------------------------------------- */
+:root {
+  --tg-theme-bg-color: #0f172a;
+  --tg-theme-secondary-bg-color: #1e293b;
+  --tg-theme-text-color: #f1f5f9;
+  --tg-theme-hint-color: #94a3b8;
+  --tg-theme-button-color: #2563eb;
+  --tg-theme-button-text-color: #f8fafc;
+  --tg-theme-section-separator-color: #334155;
+}
+
+@media (prefers-color-scheme: light) {
+  :root {
+    --tg-theme-bg-color: #f8fafc;
+    --tg-theme-secondary-bg-color: #ffffff;
+    --tg-theme-text-color: #0f172a;
+    --tg-theme-hint-color: #64748b;
+    --tg-theme-button-color: #2563eb;
+    --tg-theme-button-text-color: #ffffff;
+    --tg-theme-section-separator-color: #cbd5e1;
+  }
+}
+
+/* Design tokens: `app-*` utilities resolve to the Telegram palette. `inline`
+   keeps the `var()` reference in the generated utilities, so a theme switch
+   repaints the UI without regenerating CSS. */
+@theme inline {
+  --color-app-bg: var(--tg-theme-bg-color);
+  --color-app-surface: var(--tg-theme-secondary-bg-color);
+  --color-app-text: var(--tg-theme-text-color);
+  --color-app-muted: var(--tg-theme-hint-color);
+  --color-app-border: var(--tg-theme-section-separator-color);
+  --color-app-accent: var(--tg-theme-button-color);
+  --color-app-accent-text: var(--tg-theme-button-text-color);
+}
+
+/* Keeps the overscroll area in the Telegram palette too. */
+body {
+  background-color: var(--tg-theme-bg-color);
+  color: var(--tg-theme-text-color);
+}

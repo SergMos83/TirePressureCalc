@@ -1,25 +1,37 @@
 import {
   BIKE_TYPE_OPTIONS,
   DEFAULT_INPUT,
+  DEFAULT_TIRE_WIDTH_UNIT,
   DEFAULT_USER_STORAGE,
   SURFACE_TYPE_OPTIONS,
+  TIRE_WIDTH_UNIT_OPTIONS,
   TUBE_TYPE_OPTIONS,
   WHEEL_DIAMETER_OPTIONS,
 } from '@/core/defaults'
+import {
+  CLOUD_STORAGE_VALUE_LIMIT_BYTES,
+  clearCloudStorageItem,
+  readCloudStorageItem,
+  utf8ByteLength,
+  writeCloudStorageItem,
+} from '@/telegram/cloudStorage'
 import type {
   BikeProfile,
   PressureUnit,
+  TireWidthUnit,
   UserStorageSchema,
   WheelSpec,
 } from '@/types/calculator'
 
 /**
- * User data persistence (Stage 1: `localStorage`).
+ * User data persistence.
  *
- * The API is intentionally async and Promise-based so that a Telegram
- * CloudStorage implementation can replace it later without changing call sites.
- * All reads/writes are defensive: storage may be unavailable (private mode,
- * quota exceeded, non-browser environment) and stored JSON may be corrupted.
+ * Inside Telegram the profile lives in Telegram CloudStorage (it follows the
+ * user across devices); in a regular browser `localStorage` is used instead.
+ * The API is Promise-based because CloudStorage is asynchronous, and all
+ * reads/writes are defensive: storage may be unavailable (SDK not initialized,
+ * private mode, quota exceeded, non-browser environment) and the stored JSON
+ * may be corrupted.
  */
 
 /** Versioned key: bump the suffix when the schema changes incompatibly. */
@@ -33,16 +45,19 @@ const BIKE_TYPES = BIKE_TYPE_OPTIONS.map((option) => option.value)
 const TUBE_TYPES = TUBE_TYPE_OPTIONS.map((option) => option.value)
 const WHEEL_DIAMETERS = WHEEL_DIAMETER_OPTIONS.map((option) => option.value)
 const SURFACE_TYPES = SURFACE_TYPE_OPTIONS.map((option) => option.value)
+const TIRE_WIDTH_UNITS: readonly TireWidthUnit[] = TIRE_WIDTH_UNIT_OPTIONS.map(
+  (option) => option.value,
+)
 
-/** Loads the persisted profile, falling back to defaults on any problem. */
+/**
+ * Loads the persisted profile, falling back to defaults on any problem.
+ *
+ * Telegram CloudStorage is read first; `localStorage` covers a regular browser
+ * (and a Telegram client too old to support the cloud storage).
+ */
 export async function loadUserData(): Promise<UserStorageSchema> {
-  const storage = getLocalStorage()
-  if (storage === null) {
-    return cloneDefaultUserData()
-  }
-
   try {
-    const raw = storage.getItem(USER_STORAGE_KEY)
+    const raw = (await readCloudStorageItem(USER_STORAGE_KEY)) ?? readLocalStorageItem()
     if (raw === null) {
       return cloneDefaultUserData()
     }
@@ -54,15 +69,60 @@ export async function loadUserData(): Promise<UserStorageSchema> {
   }
 }
 
-/** Persists the profile. Failures are swallowed: storage is best-effort. */
+/**
+ * Persists the profile.
+ *
+ * Telegram CloudStorage wins when it is available and the payload fits its
+ * per-value limit; otherwise `localStorage` receives the data. Failures are
+ * swallowed: storage is best-effort.
+ */
 export async function saveUserData(data: UserStorageSchema): Promise<void> {
+  let serialized: string
+  try {
+    serialized = JSON.stringify(data)
+  } catch {
+    return
+  }
+
+  // Telegram caps a single CloudStorage value at 4096 UTF-8 bytes, so a large
+  // profile (many presets with Cyrillic names) may not fit there.
+  const fitsCloudStorage = utf8ByteLength(serialized) <= CLOUD_STORAGE_VALUE_LIMIT_BYTES
+  if (fitsCloudStorage) {
+    if (await writeCloudStorageItem(USER_STORAGE_KEY, serialized)) {
+      return
+    }
+  } else {
+    // Drop the (now stale) cloud copy: `loadUserData` reads the cloud first, so
+    // an outdated value there would shadow the newer local one.
+    await clearCloudStorageItem(USER_STORAGE_KEY)
+  }
+
+  writeLocalStorageItem(serialized)
+}
+
+/** Reads the raw JSON from `localStorage`; `null` when unavailable or absent. */
+function readLocalStorageItem(): string | null {
+  const storage = getLocalStorage()
+  if (storage === null) {
+    return null
+  }
+
+  try {
+    return storage.getItem(USER_STORAGE_KEY)
+  } catch {
+    return null
+  }
+}
+
+/** Best-effort write to `localStorage`. */
+function writeLocalStorageItem(serialized: string): void {
   const storage = getLocalStorage()
   if (storage === null) {
     return
   }
 
   try {
-    storage.setItem(USER_STORAGE_KEY, JSON.stringify(data))
+    storage.setItem(USER_STORAGE_KEY, serialized)
   } catch {
     // Quota exceeded / private mode — the app keeps working with in-memory state.
   }
@@ -131,10 +191,19 @@ function parseUserStorage(value: unknown): UserStorageSchema | null {
   const lastSelectedBikeId =
     typeof rawLastSelectedBikeId === 'string' ? rawLastSelectedBikeId : null
 
+  // Added after the first release, so it is optional and safely migrated.
+  const preferredTireWidthUnit = isOneOf(
+    TIRE_WIDTH_UNITS,
+    value.preferredTireWidthUnit,
+  )
+    ? value.preferredTireWidthUnit
+    : DEFAULT_TIRE_WIDTH_UNIT
+
   return {
     version: SUPPORTED_STORAGE_VERSION,
     riderWeightKg,
     preferredUnit,
+    preferredTireWidthUnit,
     savedBikes,
     lastSelectedBikeId,
   }

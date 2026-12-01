@@ -15,10 +15,13 @@ export type SurfaceType = 'dry_asphalt' | 'wet_asphalt' | 'gravel' | 'roots'
 export type TubeType = 'tubes' | 'tubeless' | 'tubular'
 
 /** Wheel diameter designation (ISO/ETRTO colloquial names). */
-export type WheelDiameter = '700c' | '650b' | '29' | '27.5' | '26'
+export type WheelDiameter = '700c' | '650b' | '32' | '29' | '27.5' | '26' | '24' | '20'
 
 /** Unit used to display the calculated pressure. */
 export type PressureUnit = 'bar' | 'psi'
+
+/** Unit used to enter / display the tire width (stored value is always mm). */
+export type TireWidthUnit = 'mm' | 'in'
 
 /** Single wheel (tire + rim) description. */
 export interface WheelSpec {
@@ -70,6 +73,8 @@ export interface UserStorageSchema {
   version: number
   riderWeightKg: number
   preferredUnit: PressureUnit
+  /** Optional: profiles stored before this field existed fall back to `'mm'`. */
+  preferredTireWidthUnit?: TireWidthUnit
   savedBikes: BikeProfile[]
   lastSelectedBikeId: string | null
 }
