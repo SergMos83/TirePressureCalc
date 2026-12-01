@@ -1,0 +1,54 @@
+# Project Rules — Tire Pressure Calculator (Telegram Mini App)
+
+These rules are MANDATORY for every future task in this repository.
+
+## 1. Language & Stack
+- **TypeScript only.** Strict typing is mandatory: never use `any` — use precise types, generics, or `unknown` + type guards instead.
+- React: **functional components + hooks only** (no class components).
+- Styling: **Tailwind CSS utility classes only.** No extra component CSS files, no inline `style` objects unless the value is dynamic and cannot be expressed with utilities.
+- Stack: React + Vite + TypeScript + Tailwind CSS v4 (`@tailwindcss/vite`) + `@telegram-apps/sdk`. Do not introduce alternative libraries for these concerns.
+
+## 2. Imports
+- Always use the `@/*` path alias (maps to `./src/*`) instead of relative `../` imports:
+  - `import { calculatePressure } from '@/core/calculator';`
+  - `import type { TireInput } from '@/types/calculator';`
+  - NEVER: `import { calculatePressure } from '../../core/calculator';`
+- Relative imports are tolerated only for files inside the same folder (`./Sibling`).
+- Use `import type { ... }` for type-only imports.
+
+## 3. Architecture
+- `src/core/` — pure business/calculation logic (pressure formulas, unit conversions, validation). **Completely decoupled from React and Telegram SDK**: no JSX, no hooks, no `window`/DOM, no `@telegram-apps/sdk` imports. Pure, deterministic, unit-testable functions.
+- `src/types/` — shared TypeScript types, interfaces, unions, enums.
+- `src/components/` — React components (Tailwind styled).
+- `src/hooks/` — reusable React hooks.
+- `src/telegram/` — the ONLY layer allowed to import `@telegram-apps/sdk`; expose thin typed wrappers around SDK calls.
+- Dependency direction: `components` / `hooks` → `core` / `types`. Never the reverse. `core` must never import from `components`, `hooks` or `telegram`.
+
+## 4. CLI Commands (Windows)
+- PowerShell blocks `npm.ps1` on this machine: **always call `npm.cmd`** (e.g. `npm.cmd run build`, `npm.cmd run dev`, `npm.cmd run lint`) instead of `npm`.
+- Do NOT run `npm install` — dependencies are already declared in `package.json`; ask before touching dependencies.
+- If `npm.cmd` is "not recognized" in the agent terminal, `node` is missing from `PATH`; prepend the portable Node folder (`C:\Users\Sergio\AppData\Local\nodejs-portable`) to `PATH` for that single command.
+- The agent shell mangles double quotes — pass Windows paths unquoted (use only quote-free paths inside this repo).
+
+## 5. Workflow
+1. Read the current task from `TASK.md` before writing any code.
+2. Implement the change, keeping files small and focused.
+3. Validate: `npm.cmd run build` (and `tsc -b --noEmit` when relevant) must pass with zero errors.
+4. After completing a task, append a concise entry to `AGENT_LOG.md` using this format:
+   ```
+   ## YYYY-MM-DD — Step N: <short title>
+   - Files created: <list>
+   - Files modified: <list>
+   - Summary: <1–3 sentences: what was done and why>
+   - Build: <ok / errors>
+   ```
+   Newest entry goes at the end of the file.
+
+## 6. Output Format (CRITICAL)
+- NEVER print full file contents in chat responses.
+- Report ONLY: a brief structured summary of actions taken, the list of created/modified files, build status, and any issues encountered.
+
+## 7. Housekeeping
+- Keep `.env` in `.gitignore`; never commit secrets or print tokens.
+- `vite.config.ts` must keep `base: './'` (GitHub Pages static hosting) and the `@` → `./src` alias.
+- No dead boilerplate: remove unused Vite assets/styles instead of leaving them around.

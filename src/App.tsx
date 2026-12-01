@@ -1,0 +1,307 @@
+import { useEffect, useState } from 'react'
+import CalculatorForm from '@/components/CalculatorForm'
+import ResultDisplay from '@/components/ResultDisplay'
+import { APP_TITLE } from '@/core/appInfo'
+import { calculateTirePressure } from '@/core/calculator'
+import { DEFAULT_INPUT, DEFAULT_USER_STORAGE } from '@/core/defaults'
+import { loadUserData, saveUserData } from '@/services/storage'
+import { initTelegramWebApp } from '@/telegram/webApp'
+import type {
+  BikeProfile,
+  BikeSetup,
+  CalculationInput,
+  PressureResult,
+  PressureUnit,
+  UserStorageSchema,
+} from '@/types/calculator'
+
+/**
+ * Single-screen prototype (Stage 1).
+ *
+ * Responsibilities: Telegram-safe bootstrap, user profile restore/persist via
+ * `@/services/storage`, saved-bike presets bar, and the form → calculation →
+ * result wiring. All domain math lives in `@/core/calculator`.
+ */
+
+const CONTROL_CLASS = 'w-full rounded border border-slate-600 bg-slate-900 p-2 text-slate-100'
+const BUTTON_CLASS = 'flex-1 rounded border border-slate-600 p-2 text-sm text-slate-200'
+const COMPACT_BUTTON_CLASS = 'flex-1 rounded border border-slate-600 px-2 py-1 text-xs text-slate-200'
+const COMPACT_DANGER_BUTTON_CLASS = 'flex-1 rounded border border-red-500/60 px-2 py-1 text-xs text-red-300'
+
+function App() {
+  const [userData, setUserData] = useState<UserStorageSchema>(DEFAULT_USER_STORAGE)
+  const [input, setInput] = useState<CalculationInput>(() => createDefaultInput())
+  const [result, setResult] = useState<PressureResult | null>(null)
+
+  // Telegram SDK must be initialized outside of the render phase.
+  useEffect(() => {
+    initTelegramWebApp()
+  }, [])
+
+  // Restore the saved profile once; a desktop browser simply gets the defaults.
+  useEffect(() => {
+    let isActive = true
+    void loadUserData()
+      .then((storedData) => {
+        if (!isActive) {
+          return
+        }
+        setUserData(storedData)
+        setInput(createInputFromUserData(storedData))
+      })
+      .catch(() => undefined)
+    return () => {
+      isActive = false
+    }
+  }, [])
+
+  const unit: PressureUnit = userData.preferredUnit
+
+  const selectedBikeId = userData.lastSelectedBikeId
+  const selectedBike = userData.savedBikes.find((bike) => bike.id === selectedBikeId) ?? null
+
+  const persistUserData = (next: UserStorageSchema) => {
+    setUserData(next)
+    void saveUserData(next)
+  }
+
+  const handleInputChange = (next: CalculationInput) => {
+    setInput(next)
+    // A result for the previous input would be misleading.
+    setResult(null)
+  }
+
+  const handleSubmit = () => {
+    setResult(calculateTirePressure(input))
+    // Persists riderWeightKg along with the unchanged preferredUnit and lastSelectedBikeId.
+    persistUserData({ ...userData, riderWeightKg: input.riderWeightKg })
+  }
+
+  const handleToggleUnit = () => {
+    const nextUnit: PressureUnit = unit === 'bar' ? 'psi' : 'bar'
+    persistUserData({ ...userData, preferredUnit: nextUnit })
+  }
+
+  const handleSelectBike = (selectedId: string) => {
+    setResult(null)
+
+    if (selectedId === '') {
+      setInput(createDefaultInput(input.riderWeightKg))
+      persistUserData({ ...userData, lastSelectedBikeId: null })
+      return
+    }
+
+    const bike = userData.savedBikes.find((candidate) => candidate.id === selectedId)
+    if (bike === undefined) {
+      return
+    }
+    // A preset stores the complete form state, so selecting it restores everything.
+    setInput(createInputFromBike(bike))
+    persistUserData({ ...userData, lastSelectedBikeId: bike.id })
+  }
+
+  const handleSaveNewBike = () => {
+    const enteredName = window.prompt('Название байка', suggestBikeName(userData.savedBikes))
+    if (enteredName === null) {
+      return
+    }
+    const name = enteredName.trim()
+    if (name === '') {
+      return
+    }
+
+    const bike = createBikeProfile(name, input)
+    persistUserData({
+      ...userData,
+      savedBikes: [...userData.savedBikes, bike],
+      lastSelectedBikeId: bike.id,
+    })
+  }
+
+  /** Overwrites the selected preset with the current form state. */
+  const handleUpdateBike = () => {
+    if (selectedBike === null) {
+      return
+    }
+    persistUserData({
+      ...userData,
+      savedBikes: userData.savedBikes.map((bike) =>
+        bike.id === selectedBike.id ? applyInputToBike(bike, input) : bike,
+      ),
+    })
+  }
+
+  const handleRenameBike = () => {
+    if (selectedBike === null) {
+      return
+    }
+    const enteredName = window.prompt('Название байка', selectedBike.name)
+    if (enteredName === null) {
+      return
+    }
+    const name = enteredName.trim()
+    if (name === '') {
+      return
+    }
+    persistUserData({
+      ...userData,
+      savedBikes: userData.savedBikes.map((bike) =>
+        bike.id === selectedBike.id ? { ...bike, name } : bike,
+      ),
+    })
+  }
+
+  const handleDeleteBike = () => {
+    if (selectedBike === null) {
+      return
+    }
+    if (!window.confirm(`Удалить байк «${selectedBike.name}»?`)) {
+      return
+    }
+    persistUserData({
+      ...userData,
+      savedBikes: userData.savedBikes.filter((bike) => bike.id !== selectedBike.id),
+      lastSelectedBikeId: null,
+    })
+  }
+
+  const handleReset = () => {
+    setInput(createDefaultInput())
+    setResult(null)
+    persistUserData({
+      ...userData,
+      riderWeightKg: DEFAULT_INPUT.riderWeightKg,
+      lastSelectedBikeId: null,
+    })
+  }
+
+  return (
+    <main className="mx-auto flex min-h-screen w-full max-w-md flex-col gap-4 bg-slate-900 p-4 text-slate-100">
+      <h1 className="text-lg font-semibold">{APP_TITLE}</h1>
+
+      <section className="flex flex-col gap-2">
+        <select
+          className={CONTROL_CLASS}
+          onChange={(event) => handleSelectBike(event.target.value)}
+          value={selectedBikeId ?? ''}
+        >
+          <option value="">Новый / Текущий расчет</option>
+          {userData.savedBikes.map((bike) => (
+            <option key={bike.id} value={bike.id}>
+              {bike.name}
+            </option>
+          ))}
+        </select>
+        <div className="flex gap-2">
+          <button className={BUTTON_CLASS} onClick={handleSaveNewBike} type="button">
+            Сохранить новый
+          </button>
+          <button className={BUTTON_CLASS} onClick={handleReset} type="button">
+            Сброс
+          </button>
+        </div>
+        {selectedBike !== null && (
+          <div className="flex gap-2">
+            <button className={COMPACT_BUTTON_CLASS} onClick={handleUpdateBike} type="button">
+              Обновить
+            </button>
+            <button className={COMPACT_BUTTON_CLASS} onClick={handleRenameBike} type="button">
+              Переименовать
+            </button>
+            <button className={COMPACT_DANGER_BUTTON_CLASS} onClick={handleDeleteBike} type="button">
+              Удалить
+            </button>
+          </div>
+        )}
+      </section>
+
+      <CalculatorForm onChange={handleInputChange} onSubmit={handleSubmit} value={input} />
+
+      <ResultDisplay onToggleUnit={handleToggleUnit} result={result} unit={unit} />
+    </main>
+  )
+}
+
+/** Fresh copy of the default preset, so shared constants are never mutated. */
+function createDefaultInput(riderWeightKg: number = DEFAULT_INPUT.riderWeightKg): CalculationInput {
+  return {
+    ...DEFAULT_INPUT,
+    riderWeightKg,
+    bike: {
+      ...DEFAULT_INPUT.bike,
+      frontWheel: { ...DEFAULT_INPUT.bike.frontWheel },
+      rearWheel: { ...DEFAULT_INPUT.bike.rearWheel },
+    },
+  }
+}
+
+/** Restores the full preset when the last selected bike still exists. */
+function createInputFromUserData(data: UserStorageSchema): CalculationInput {
+  const selectedBike = data.savedBikes.find((bike) => bike.id === data.lastSelectedBikeId)
+  return selectedBike === undefined
+    ? createDefaultInput(data.riderWeightKg)
+    : createInputFromBike(selectedBike)
+}
+
+/** A preset stores the whole form state, so selecting it restores every field. */
+function createInputFromBike(bike: BikeProfile): CalculationInput {
+  return {
+    riderWeightKg: bike.riderWeightKg,
+    gearWeightKg: bike.gearWeightKg,
+    surface: bike.surface,
+    bike: toBikeSetup(bike),
+  }
+}
+
+function createBikeProfile(name: string, input: CalculationInput): BikeProfile {
+  return {
+    id: createBikeId(),
+    name,
+    ...toBikeSetup(input.bike),
+    ...toRideContext(input),
+  }
+}
+
+/** Overwrites specs and ride context of an existing preset, keeping its identity. */
+function applyInputToBike(bike: BikeProfile, input: CalculationInput): BikeProfile {
+  return {
+    ...bike,
+    ...toBikeSetup(input.bike),
+    ...toRideContext(input),
+  }
+}
+
+/** The four calculation-relevant bike fields (identity and ride context excluded). */
+function toBikeSetup(bike: BikeSetup): BikeSetup {
+  return {
+    bikeType: bike.bikeType,
+    bikeWeightKg: bike.bikeWeightKg,
+    frontWheel: { ...bike.frontWheel },
+    rearWheel: { ...bike.rearWheel },
+  }
+}
+
+/** Rider, gear and surface — the non-bike half of the calculation input. */
+function toRideContext(
+  input: CalculationInput,
+): Pick<CalculationInput, 'riderWeightKg' | 'gearWeightKg' | 'surface'> {
+  return {
+    riderWeightKg: input.riderWeightKg,
+    gearWeightKg: input.gearWeightKg,
+    surface: input.surface,
+  }
+}
+
+function createBikeId(): string {
+  if (typeof globalThis.crypto?.randomUUID === 'function') {
+    return globalThis.crypto.randomUUID()
+  }
+  return `bike-${Date.now().toString(36)}`
+}
+
+function suggestBikeName(savedBikes: readonly BikeProfile[]): string {
+  return savedBikes.length === 0 ? 'Мой байк' : `Байк ${savedBikes.length + 1}`
+}
+
+export default App
+
