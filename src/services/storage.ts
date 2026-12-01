@@ -1,12 +1,24 @@
 import {
-  BIKE_TYPE_OPTIONS,
+  CASING_TYPE_OPTIONS,
+  DEFAULT_INFLATION_TEMP_C,
   DEFAULT_INPUT,
+  DEFAULT_RIDING_GOAL,
+  DEFAULT_RIDING_TEMP_C,
   DEFAULT_TIRE_WIDTH_UNIT,
   DEFAULT_USER_STORAGE,
+  RIDING_GOAL_OPTIONS,
+  RIM_MATERIAL_OPTIONS,
+  RIM_TYPE_OPTIONS,
   SURFACE_TYPE_OPTIONS,
+  TEMPERATURE_MAX_C,
+  TEMPERATURE_MIN_C,
   TIRE_WIDTH_UNIT_OPTIONS,
   TUBE_TYPE_OPTIONS,
   WHEEL_DIAMETER_OPTIONS,
+  getDefaultLuggageDistribution,
+  getDefaultWheelSpec,
+  normalizeBikeType,
+  normalizeLuggageDistribution,
 } from '@/core/defaults'
 import {
   CLOUD_STORAGE_VALUE_LIMIT_BYTES,
@@ -17,6 +29,7 @@ import {
 } from '@/telegram/cloudStorage'
 import type {
   BikeProfile,
+  BikeType,
   PressureUnit,
   TireWidthUnit,
   UserStorageSchema,
@@ -41,13 +54,16 @@ export const USER_STORAGE_KEY = 'tire_calc_user_data_v1'
 const SUPPORTED_STORAGE_VERSION = 1
 
 const PRESSURE_UNITS: readonly PressureUnit[] = ['bar', 'psi']
-const BIKE_TYPES = BIKE_TYPE_OPTIONS.map((option) => option.value)
 const TUBE_TYPES = TUBE_TYPE_OPTIONS.map((option) => option.value)
 const WHEEL_DIAMETERS = WHEEL_DIAMETER_OPTIONS.map((option) => option.value)
 const SURFACE_TYPES = SURFACE_TYPE_OPTIONS.map((option) => option.value)
 const TIRE_WIDTH_UNITS: readonly TireWidthUnit[] = TIRE_WIDTH_UNIT_OPTIONS.map(
   (option) => option.value,
 )
+const RIM_TYPES = RIM_TYPE_OPTIONS.map((option) => option.value)
+const RIM_MATERIALS = RIM_MATERIAL_OPTIONS.map((option) => option.value)
+const CASING_TYPES = CASING_TYPE_OPTIONS.map((option) => option.value)
+const RIDING_GOALS = RIDING_GOAL_OPTIONS.map((option) => option.value)
 
 /**
  * Loads the persisted profile, falling back to defaults on any problem.
@@ -212,26 +228,29 @@ function parseUserStorage(value: unknown): UserStorageSchema | null {
 /**
  * Validates a saved bike. Required bike specs must be valid, while the ride
  * context (rider/gear weight, surface) falls back to defaults so presets saved
- * by earlier versions keep working.
+ * by earlier versions keep working. Legacy discipline names are migrated by
+ * `normalizeBikeType()`, so only genuinely unknown bikes are dropped.
  */
 function parseBikeProfile(value: unknown, fallbackRiderWeightKg: number): BikeProfile | null {
   if (!isRecord(value)) {
     return null
   }
 
-  const { id, name, bikeType, bikeWeightKg, frontWheel, rearWheel } = value
+  const { id, name, bikeWeightKg, frontWheel, rearWheel } = value
   if (typeof id !== 'string' || typeof name !== 'string') {
     return null
   }
-  if (!isOneOf(BIKE_TYPES, bikeType)) {
+  // Legacy discipline names ('tt_track' → 'tt', 'mtb' → 'mtb_trail') migrate.
+  const bikeType = normalizeBikeType(value.bikeType)
+  if (bikeType === null) {
     return null
   }
   if (!isNonNegativeNumber(bikeWeightKg)) {
     return null
   }
 
-  const parsedFrontWheel = parseWheelSpec(frontWheel)
-  const parsedRearWheel = parseWheelSpec(rearWheel)
+  const parsedFrontWheel = parseWheelSpec(frontWheel, bikeType)
+  const parsedRearWheel = parseWheelSpec(rearWheel, bikeType)
   if (parsedFrontWheel === null || parsedRearWheel === null) {
     return null
   }
@@ -243,6 +262,20 @@ function parseBikeProfile(value: unknown, fallbackRiderWeightKg: number): BikePr
     ? value.gearWeightKg
     : DEFAULT_INPUT.gearWeightKg
   const surface = isOneOf(SURFACE_TYPES, value.surface) ? value.surface : DEFAULT_INPUT.surface
+  // Added with the cargo/luggage work: older presets fall back to the discipline default.
+  const luggageDistribution =
+    normalizeLuggageDistribution(value.luggageDistribution) ??
+    getDefaultLuggageDistribution(bikeType)
+
+  // Pro-mode settings were added later, so they are optional and always migrated.
+  const isProMode = value.isProMode === true
+  const ridingGoal = isOneOf(RIDING_GOALS, value.ridingGoal)
+    ? value.ridingGoal
+    : DEFAULT_RIDING_GOAL
+  const inflationTempC = isTemperatureC(value.inflationTempC)
+    ? value.inflationTempC
+    : DEFAULT_INFLATION_TEMP_C
+  const ridingTempC = isTemperatureC(value.ridingTempC) ? value.ridingTempC : DEFAULT_RIDING_TEMP_C
 
   return {
     id,
@@ -254,15 +287,31 @@ function parseBikeProfile(value: unknown, fallbackRiderWeightKg: number): BikePr
     riderWeightKg,
     gearWeightKg,
     surface,
+    luggageDistribution,
+    isProMode,
+    ridingGoal,
+    inflationTempC,
+    ridingTempC,
   }
 }
 
-function parseWheelSpec(value: unknown): WheelSpec | null {
+/**
+ * Rebuilds a wheel spec.
+ *
+ * Required fields (diameter, width, tube type) must be valid, while the
+ * Pro-mode fields added later fall back to the discipline defaults from
+ * `getDefaultWheelSpec(bikeType)`. That covers presets stored before
+ * `rimMaterial` existed (they load as `'alloy'`). The free-form `casingType`
+ * string used by the first release is validated against the TPI buckets and
+ * otherwise dropped.
+ */
+function parseWheelSpec(value: unknown, bikeType: BikeType): WheelSpec | null {
   if (!isRecord(value)) {
     return null
   }
 
-  const { diameter, tireWidthMm, tubeType, rimInnerWidthMm, casingType } = value
+  const { diameter, tireWidthMm, tubeType, rimInnerWidthMm, rimType, rimMaterial, casingType } =
+    value
   if (!isOneOf(WHEEL_DIAMETERS, diameter)) {
     return null
   }
@@ -273,14 +322,16 @@ function parseWheelSpec(value: unknown): WheelSpec | null {
     return null
   }
 
-  const wheel: WheelSpec = { diameter, tireWidthMm, tubeType }
-  if (isPositiveNumber(rimInnerWidthMm)) {
-    wheel.rimInnerWidthMm = rimInnerWidthMm
+  const defaults = getDefaultWheelSpec(bikeType)
+  return {
+    diameter,
+    tireWidthMm,
+    tubeType,
+    rimInnerWidthMm: isPositiveNumber(rimInnerWidthMm) ? rimInnerWidthMm : defaults.rimInnerWidthMm,
+    rimType: isOneOf(RIM_TYPES, rimType) ? rimType : defaults.rimType,
+    rimMaterial: isOneOf(RIM_MATERIALS, rimMaterial) ? rimMaterial : defaults.rimMaterial,
+    casingType: isOneOf(CASING_TYPES, casingType) ? casingType : defaults.casingType,
   }
-  if (typeof casingType === 'string') {
-    wheel.casingType = casingType
-  }
-  return wheel
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -293,6 +344,16 @@ function isPositiveNumber(value: unknown): value is number {
 
 function isNonNegativeNumber(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0
+}
+
+/** Temperatures may be negative (winter rides), so only the range is checked. */
+function isTemperatureC(value: unknown): value is number {
+  return (
+    typeof value === 'number' &&
+    Number.isFinite(value) &&
+    value >= TEMPERATURE_MIN_C &&
+    value <= TEMPERATURE_MAX_C
+  )
 }
 
 function isOneOf<TValue extends string>(

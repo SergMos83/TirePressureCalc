@@ -1,0 +1,252 @@
+import {
+  BIKE_TYPE_EMOJI,
+  BIKE_TYPE_LABELS,
+  LUGGAGE_DISTRIBUTION_OPTIONS,
+  RIM_MATERIAL_OPTIONS,
+  SURFACE_TYPE_OPTIONS,
+  TUBE_TYPE_OPTIONS,
+  getDefaultLuggageDistribution,
+  normalizeLuggageDistribution,
+} from '@/core/defaults'
+import { resolveProSettings } from '@/core/inputState'
+import type {
+  BikeType,
+  CalculationInput,
+  LuggageDistribution,
+  PressureResult,
+  RidingGoal,
+  RimMaterial,
+  SurfaceType,
+  TubeType,
+  WheelSpec,
+} from '@/types/calculator'
+
+/**
+ * Shareable text summary of a calculation.
+ *
+ * Pure module (see `.clinerules` §3): no React, no DOM, no clipboard, no
+ * Telegram SDK — it only turns `CalculationInput` + `PressureResult` into a
+ * Russian string, so it is deterministic and unit-testable. The UI
+ * (`@/components/ResultDisplay`) copies the returned text through
+ * `@/telegram/webApp`.
+ */
+
+/** Emoji used when a stored preset carries an unknown discipline. */
+const FALLBACK_BIKE_EMOJI = '🚴'
+
+/** Russian labels come from the single source of truth in `@/core/defaults`. */
+const SURFACE_TYPE_LABELS: ReadonlyMap<SurfaceType, string> = new Map(
+  SURFACE_TYPE_OPTIONS.map((option) => [option.value, option.label]),
+)
+
+const TUBE_TYPE_LABELS: ReadonlyMap<TubeType, string> = new Map(
+  TUBE_TYPE_OPTIONS.map((option) => [option.value, option.label]),
+)
+
+const RIM_MATERIAL_LABELS: ReadonlyMap<RimMaterial, string> = new Map(
+  RIM_MATERIAL_OPTIONS.map((option) => [option.value, option.label]),
+)
+
+const LUGGAGE_DISTRIBUTION_LABELS_MAP: ReadonlyMap<LuggageDistribution, string> = new Map(
+  LUGGAGE_DISTRIBUTION_OPTIONS.map((option) => [option.value, option.label]),
+)
+
+/**
+ * Builds the chat-ready setup summary.
+ *
+ * Layout: header with the discipline emoji, weights, tire setup, the pressure
+ * itself and then the optional Pro-mode notes (luggage position, temperature
+ * compensation, the three-position riding goal, carbon rims, ETRTO hookless
+ * limit) — one fact per line, so it survives narrow Telegram bubbles.
+ *
+ * @param input The setup that produced `result` (same one shown in the form).
+ * @param result Output of `calculateTirePressure`.
+ */
+export function formatCalculationSummary(
+  input: CalculationInput,
+  result: PressureResult,
+): string {
+  const bikeType = input.bike.bikeType
+  const proSettings = resolveProSettings(input)
+
+  const lines: string[] = [
+    `${emojiFor(bikeType)} Расчёт давления: ${bikeTypeLabel(bikeType)} (${labelOrValue(SURFACE_TYPE_LABELS, input.surface)})`,
+    buildWeightLine(input),
+    buildTireLine(input.bike.frontWheel, input.bike.rearWheel),
+    buildPressureLine(result),
+  ]
+
+  const luggageLine = buildLuggageLine(input, proSettings.isProMode)
+  if (luggageLine !== null) {
+    lines.push(luggageLine)
+  }
+
+  if (result.hasSignificantTempDiff === true) {
+    const temperatureLine = buildTemperatureLine(
+      result,
+      proSettings.inflationTempC,
+      proSettings.ridingTempC,
+    )
+    if (temperatureLine !== null) {
+      lines.push(temperatureLine)
+    }
+  }
+
+  const goalLine = buildGoalLine(proSettings.isProMode, proSettings.ridingGoal, result)
+  if (goalLine !== null) {
+    lines.push(goalLine)
+  }
+
+  const rimMaterialLine = buildRimMaterialLine(input.bike.frontWheel, input.bike.rearWheel)
+  if (rimMaterialLine !== null) {
+    lines.push(rimMaterialLine)
+  }
+
+  if (result.frontHooklessLimited === true || result.rearHooklessLimited === true) {
+    lines.push('⚠️ Учтён лимит ETRTO Hookless (макс. 5.0 bar)')
+  }
+
+  return lines.join('\n')
+}
+
+/**
+ * Goal note of the three-position toggle.
+ *
+ * `'balance'` is the neutral default and stays silent; `'comfort'` and
+ * `'speed'` describe the pressure deviation they applied.
+ */
+function buildGoalLine(
+  isProMode: boolean,
+  ridingGoal: RidingGoal,
+  result: PressureResult,
+): string | null {
+  if (!isProMode) {
+    return null
+  }
+  if (ridingGoal === 'comfort') {
+    return `🛋 Режим: Комфорт (−7% давления, ~+${result.comfortWattDelta ?? 0} Вт)`
+  }
+  if (ridingGoal === 'speed') {
+    return '⚡ Режим: Скорость (+5% давления)'
+  }
+  return null
+}
+
+/** Carbon rims are stiffer, so they run ~3.5 % less pressure than alloy ones. */
+function buildRimMaterialLine(frontWheel: WheelSpec, rearWheel: WheelSpec): string | null {
+  const frontIsCarbon = frontWheel.rimMaterial === 'carbon'
+  const rearIsCarbon = rearWheel.rimMaterial === 'carbon'
+  if (!frontIsCarbon && !rearIsCarbon) {
+    return null
+  }
+
+  const carbonLabel = labelOrValue(RIM_MATERIAL_LABELS, 'carbon')
+  const alloyLabel = labelOrValue(RIM_MATERIAL_LABELS, 'alloy')
+  const materialLabel = frontIsCarbon && rearIsCarbon ? carbonLabel : `${alloyLabel} / ${carbonLabel}`
+
+  return `🪶 Обода: ${materialLabel} (−3.5% давления)`
+}
+
+/**
+ * `🧳 Груз: Задний багажник / баулы` — Pro mode only, and only once the setup
+ * actually carries luggage (the position changes the axle split, so it belongs
+ * in the shared text next to the weights).
+ */
+function buildLuggageLine(input: CalculationInput, isProMode: boolean): string | null {
+  if (!isProMode || !(input.gearWeightKg > 0)) {
+    return null
+  }
+
+  const distribution =
+    normalizeLuggageDistribution(input.luggageDistribution) ??
+    getDefaultLuggageDistribution(input.bike.bikeType)
+  return `🧳 Груз: ${labelOrValue(LUGGAGE_DISTRIBUTION_LABELS_MAP, distribution)}`
+}
+
+/** `⚖️ Вес: 75 кг + 9 кг вел (+ 4 кг груз)` — luggage only when it is used. */
+function buildWeightLine(input: CalculationInput): string {
+  let line = `⚖️ Вес: ${formatNumber(input.riderWeightKg)} кг + ${formatNumber(input.bike.bikeWeightKg)} кг вел`
+
+  if (input.gearWeightKg > 0) {
+    line += ` + ${formatNumber(input.gearWeightKg)} кг груз`
+  }
+
+  return line
+}
+
+/**
+ * One line when both wheels share width and mounting (Basic mode or genuinely
+ * identical wheels), two when Pro mode set them up differently.
+ */
+function buildTireLine(frontWheel: WheelSpec, rearWheel: WheelSpec): string {
+  const frontTubeLabel = labelOrValue(TUBE_TYPE_LABELS, frontWheel.tubeType)
+  const rearTubeLabel = labelOrValue(TUBE_TYPE_LABELS, rearWheel.tubeType)
+  const isSameSetup =
+    frontWheel.tireWidthMm === rearWheel.tireWidthMm && frontWheel.tubeType === rearWheel.tubeType
+
+  if (isSameSetup) {
+    return `🛞 Покрышки: ${formatNumber(frontWheel.tireWidthMm)} мм (${frontTubeLabel})`
+  }
+
+  return `🛞 Перед: ${formatNumber(frontWheel.tireWidthMm)} мм (${frontTubeLabel}) · Зад: ${formatNumber(rearWheel.tireWidthMm)} мм (${rearTubeLabel})`
+}
+
+/** `🎯 Давление: Перед 4.7 bar (68 psi) · Зад 5.1 bar (74 psi)` */
+function buildPressureLine(result: PressureResult): string {
+  return (
+    `🎯 Давление: Перед ${formatBar(result.front.bar)} bar (${Math.round(result.front.psi)} psi)` +
+    ` · Зад ${formatBar(result.rear.bar)} bar (${Math.round(result.rear.psi)} psi)`
+  )
+}
+
+/** Charles's Law advice — the gauge pressure to set indoors for a cold ride. */
+function buildTemperatureLine(
+  result: PressureResult,
+  inflationTempC: number,
+  ridingTempC: number,
+): string | null {
+  if (result.frontInflationBar === undefined || result.rearInflationBar === undefined) {
+    return null
+  }
+
+  return (
+    `🌡 Накачка при ${formatSignedNumber(inflationTempC)}°C: ` +
+    `Перед ${formatBar(result.frontInflationBar)} bar · Зад ${formatBar(result.rearInflationBar)} bar ` +
+    `(для ${formatSignedNumber(ridingTempC)}°C)`
+  )
+}
+
+function emojiFor(bikeType: BikeType): string {
+  return BIKE_TYPE_EMOJI[bikeType] || FALLBACK_BIKE_EMOJI
+}
+
+/** Discipline label; an unknown runtime value (corrupt preset) stays raw. */
+function bikeTypeLabel(bikeType: BikeType): string {
+  return Object.hasOwn(BIKE_TYPE_LABELS, bikeType) ? BIKE_TYPE_LABELS[bikeType] : bikeType
+}
+
+/** Unknown runtime values (corrupt presets) fall back to the raw value. */
+function labelOrValue<TValue extends string>(
+  labels: ReadonlyMap<TValue, string>,
+  value: TValue,
+): string {
+  return labels.get(value) ?? value
+}
+
+/** Integers stay compact (`75`), fractions keep one decimal (`75.5`). */
+function formatNumber(value: number): string {
+  if (!Number.isFinite(value)) {
+    return '0'
+  }
+  return Number.isInteger(value) ? String(value) : value.toFixed(1)
+}
+
+/** Floatation pressures keep 2 decimals, everything else 1 (as in `ResultDisplay`). */
+function formatBar(bar: number): string {
+  return Math.abs(bar) < 1 ? bar.toFixed(2) : bar.toFixed(1)
+}
+
+/** `+20` / `-10`: the sign makes a temperature difference read at a glance. */
+function formatSignedNumber(value: number): string {
+  return `${value > 0 ? '+' : ''}${formatNumber(value)}`
+}

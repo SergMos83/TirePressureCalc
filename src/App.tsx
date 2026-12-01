@@ -4,6 +4,7 @@ import ResultDisplay from '@/components/ResultDisplay'
 import { APP_TITLE } from '@/core/appInfo'
 import { calculateTirePressure } from '@/core/calculator'
 import { DEFAULT_INPUT, DEFAULT_TIRE_WIDTH_UNIT, DEFAULT_USER_STORAGE } from '@/core/defaults'
+import { hasUnsavedPresetChanges, resolveProSettings } from '@/core/inputState'
 import { loadUserData, saveUserData } from '@/services/storage'
 import { initTelegramWebApp, triggerHapticNotification } from '@/telegram/webApp'
 import type {
@@ -31,6 +32,9 @@ const BUTTON_CLASS =
   'flex-1 rounded border border-app-border bg-app-surface p-2 text-sm text-app-text active:opacity-80'
 const COMPACT_BUTTON_CLASS =
   'flex-1 rounded border border-app-border bg-app-surface px-2 py-1 text-xs text-app-text active:opacity-80'
+/** "Обновить" gets the accent fill while the form differs from the preset. */
+const COMPACT_UPDATE_BUTTON_CLASS =
+  'flex-1 rounded border border-app-accent bg-app-accent px-2 py-1 text-xs font-medium text-app-accent-text active:opacity-80'
 const COMPACT_DANGER_BUTTON_CLASS =
   'flex-1 rounded border border-red-500/60 bg-app-surface px-2 py-1 text-xs text-red-500 active:opacity-80'
 
@@ -68,6 +72,8 @@ function App() {
 
   const selectedBikeId = userData.lastSelectedBikeId
   const selectedBike = userData.savedBikes.find((bike) => bike.id === selectedBikeId) ?? null
+  // Editing the form after selecting a preset means its stored copy is stale.
+  const hasUnsavedChanges = hasUnsavedPresetChanges(input, selectedBike)
 
   const persistUserData = (next: UserStorageSchema) => {
     setUserData(next)
@@ -154,6 +160,8 @@ function App() {
         bike.id === selectedBike.id ? applyInputToBike(bike, input) : bike,
       ),
     })
+    // The preset is now persisted again — same confirmation as saving a new one.
+    triggerHapticNotification('success')
   }
 
   const handleRenameBike = () => {
@@ -226,16 +234,28 @@ function App() {
           </button>
         </div>
         {selectedBike !== null && (
-          <div className="flex gap-2">
-            <button className={COMPACT_BUTTON_CLASS} onClick={handleUpdateBike} type="button">
-              Обновить
-            </button>
-            <button className={COMPACT_BUTTON_CLASS} onClick={handleRenameBike} type="button">
-              Переименовать
-            </button>
-            <button className={COMPACT_DANGER_BUTTON_CLASS} onClick={handleDeleteBike} type="button">
-              Удалить
-            </button>
+          <div className="flex flex-col gap-2">
+            {hasUnsavedChanges && (
+              <p className="flex items-center gap-2 text-xs text-app-accent" role="status">
+                <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-app-accent" />
+                <span className="min-w-0 break-words">Есть несохранённые изменения</span>
+              </p>
+            )}
+            <div className="flex gap-2">
+              <button
+                className={hasUnsavedChanges ? COMPACT_UPDATE_BUTTON_CLASS : COMPACT_BUTTON_CLASS}
+                onClick={handleUpdateBike}
+                type="button"
+              >
+                Обновить
+              </button>
+              <button className={COMPACT_BUTTON_CLASS} onClick={handleRenameBike} type="button">
+                Переименовать
+              </button>
+              <button className={COMPACT_DANGER_BUTTON_CLASS} onClick={handleDeleteBike} type="button">
+                Удалить
+              </button>
+            </div>
           </div>
         )}
       </section>
@@ -249,7 +269,12 @@ function App() {
       >
         {result !== null && (
           <div className="scroll-mt-4" ref={resultRef}>
-            <ResultDisplay onToggleUnit={handleToggleUnit} result={result} unit={unit} />
+            <ResultDisplay
+              input={input}
+              onToggleUnit={handleToggleUnit}
+              result={result}
+              unit={unit}
+            />
           </div>
         )}
       </CalculatorForm>
@@ -284,6 +309,8 @@ function createInputFromBike(bike: BikeProfile): CalculationInput {
     riderWeightKg: bike.riderWeightKg,
     gearWeightKg: bike.gearWeightKg,
     surface: bike.surface,
+    luggageDistribution: bike.luggageDistribution,
+    ...resolveProSettings(bike),
     bike: toBikeSetup(bike),
   }
 }
@@ -294,6 +321,7 @@ function createBikeProfile(name: string, input: CalculationInput): BikeProfile {
     name,
     ...toBikeSetup(input.bike),
     ...toRideContext(input),
+    ...resolveProSettings(input),
   }
 }
 
@@ -303,6 +331,7 @@ function applyInputToBike(bike: BikeProfile, input: CalculationInput): BikeProfi
     ...bike,
     ...toBikeSetup(input.bike),
     ...toRideContext(input),
+    ...resolveProSettings(input),
   }
 }
 
@@ -316,14 +345,18 @@ function toBikeSetup(bike: BikeSetup): BikeSetup {
   }
 }
 
-/** Rider, gear and surface — the non-bike half of the calculation input. */
+/** Rider, gear, surface and luggage position — the non-bike half of the input. */
 function toRideContext(
   input: CalculationInput,
-): Pick<CalculationInput, 'riderWeightKg' | 'gearWeightKg' | 'surface'> {
+): Pick<
+  CalculationInput,
+  'riderWeightKg' | 'gearWeightKg' | 'surface' | 'luggageDistribution'
+> {
   return {
     riderWeightKg: input.riderWeightKg,
     gearWeightKg: input.gearWeightKg,
     surface: input.surface,
+    luggageDistribution: input.luggageDistribution,
   }
 }
 

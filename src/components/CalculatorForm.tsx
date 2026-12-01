@@ -1,11 +1,38 @@
 import { useState, type ReactNode } from 'react'
 import {
-  BIKE_TYPE_OPTIONS,
+  CALCULATOR_MODE_OPTIONS,
+  CASING_TYPE_OPTIONS,
+  LUGGAGE_DISTRIBUTION_OPTIONS,
+  MAX_BIKE_WEIGHT_KG,
+  MAX_LUGGAGE_WEIGHT_KG,
+  MAX_RIDER_WEIGHT_KG,
+  MIN_BIKE_WEIGHT_KG,
+  MIN_LUGGAGE_WEIGHT_KG,
+  MIN_RIDER_WEIGHT_KG,
+  RIDING_GOAL_SHORT_OPTIONS,
+  RIM_INNER_WIDTH_MAX_MM,
+  RIM_INNER_WIDTH_MIN_MM,
+  RIM_INNER_WIDTH_STEP_MM,
+  RIM_MATERIAL_OPTIONS,
+  RIM_TYPE_OPTIONS,
   SURFACE_TYPE_OPTIONS,
+  TEMPERATURE_INPUT_MAX_C,
+  TEMPERATURE_INPUT_MIN_C,
+  TEMPERATURE_STEP_C,
   TIRE_WIDTH_UNIT_OPTIONS,
   TUBE_TYPE_OPTIONS,
   WHEEL_DIAMETER_OPTIONS,
+  getBikeTypeGroups,
+  getBikeTypeOptions,
+  getDefaultLuggageDistribution,
+  normalizeLuggageDistribution,
 } from '@/core/defaults'
+import {
+  applyBikeType,
+  applyModeSwitch,
+  resolveProSettings,
+  syncRearWheelToFront,
+} from '@/core/inputState'
 import {
   TIRE_WIDTH_STEP_INCHES,
   TIRE_WIDTH_STEP_MM,
@@ -13,26 +40,40 @@ import {
   parseDecimalInput,
   parseTireWidthInput,
   sanitizeDecimalText,
+  sanitizeSignedDecimalText,
   stepTireWidth,
 } from '@/core/tireWidth'
-import { triggerHapticImpact } from '@/telegram/webApp'
-import type { CalculationInput, TireWidthUnit, WheelSpec } from '@/types/calculator'
+import { triggerHapticImpact, triggerHapticSelection } from '@/telegram/webApp'
+import type {
+  BikeType,
+  CalculationInput,
+  CalculatorMode,
+  RidingGoal,
+  TireWidthUnit,
+  WheelPosition,
+  WheelSpec,
+} from '@/types/calculator'
 
 /**
- * Minimalist input form for the pressure calculator (Stage 1).
+ * Input form for the pressure calculator.
+ *
+ * Two modes share one form: **Базовый** edits a single wheel setup (every tire
+ * edit is mirrored into `frontWheel` and `rearWheel`) and offers the five core
+ * disciplines, while **Pro** adds the three-position riding goal, the ambient
+ * temperatures and an independent card per wheel (width, setup, rim width,
+ * profile, material, casing) with all 15 disciplines grouped into
+ * `<optgroup>` categories. The mode is a presentation flag only; all math stays
+ * in `@/core/calculator`.
  *
  * The form is controlled: every edit is reported through `onChange` as a new
  * immutable `CalculationInput`. The only local state is the raw text of number
  * inputs, so partially typed values (e.g. `72.`) stay editable.
  *
  * Every numeric field is a `type="text"` + `inputMode="decimal"` input, so the
- * comma of Russian mobile keyboards is accepted: the text is sanitized by
- * `sanitizeDecimalText` and parsed by the `@/core/tireWidth` helpers, which
- * treat `,` and `.` as the same decimal separator.
- *
+ * comma of Russian mobile keyboards is accepted: the text is sanitized by the
+ * `@/core/tireWidth` helpers, which treat `,` and `.` as the same separator.
  * Tire width is always stored in millimetres; `tireWidthUnit` only changes how
- * it is displayed and stepped (`мм` / `дюймы`), so toggling the unit never
- * rewrites or rounds the stored value.
+ * it is displayed and stepped, so toggling the unit never rewrites the value.
  */
 
 interface CalculatorFormProps {
@@ -51,7 +92,24 @@ interface NumberFieldProps {
   value: number
   min?: number
   max?: number
+  /** Increment of the − / + buttons (defaults to 0.5). */
+  step?: number
+  /** Narrow variant for the two-column temperature block. */
+  compact?: boolean
+  /** Keeps a leading minus so negative temperatures can be typed. */
+  allowNegative?: boolean
   onChange: (next: number) => void
+}
+
+interface TireWidthFieldProps {
+  id: string
+  label: string
+  tireWidthMm: number
+  unit: TireWidthUnit
+  /** Hidden on the rear card: the unit is a single, app-wide preference. */
+  showUnitToggle?: boolean
+  onChange: (tireWidthMm: number) => void
+  onUnitChange: (unit: TireWidthUnit) => void
 }
 
 interface SelectOption<TValue extends string> {
@@ -59,30 +117,70 @@ interface SelectOption<TValue extends string> {
   label: string
 }
 
+/** `<optgroup>` of a grouped select (Pro-mode discipline list). */
+interface SelectGroup<TValue extends string> {
+  readonly label: string
+  readonly options: readonly SelectOption<TValue>[]
+}
+
 interface SelectFieldProps<TValue extends string> {
   id: string
   label: string
+  value: TValue
+  /** Flat list — used when `groups` is omitted. */
+  options: readonly SelectOption<TValue>[]
+  /** Grouped list (rendered as `<optgroup>`s); wins over `options` when set. */
+  groups?: readonly SelectGroup<TValue>[]
+  onChange: (next: TValue) => void
+}
+
+interface SegmentedFieldProps<TValue extends string> {
+  ariaLabel: string
   value: TValue
   options: readonly SelectOption<TValue>[]
   onChange: (next: TValue) => void
 }
 
-/** Step applied by the − / + buttons of every numeric field except the width. */
+interface WheelCardProps {
+  position: WheelPosition
+  title: string
+  wheel: WheelSpec
+  tireWidthUnit: TireWidthUnit
+  onTireWidthUnitChange: (unit: TireWidthUnit) => void
+  onWheelChange: (patch: Partial<WheelSpec>) => void
+  showUnitToggle?: boolean
+  onCopyFromFront?: () => void
+}
+
+/** Step applied by the − / + buttons of every numeric field except width/rim/temp. */
 const STEPPER_STEP = 0.5
 
 const FIELD_CLASS = 'flex flex-col gap-1'
+const COMPACT_FIELD_CLASS = 'flex min-w-0 flex-col gap-1'
 const LABEL_CLASS = 'text-sm text-app-muted'
 const STEPPER_LABEL_CLASS = 'text-center text-sm text-app-muted'
+const COMPACT_STEPPER_LABEL_CLASS = 'text-center text-xs leading-tight text-app-muted'
 const CONTROL_CLASS = 'w-full rounded border border-app-border bg-app-surface p-2 text-app-text'
 const STEPPER_BUTTON_CLASS =
-  'h-10 w-10 rounded border border-app-border bg-app-surface text-lg leading-none text-app-text active:opacity-70'
+  'h-10 w-10 shrink-0 rounded border border-app-border bg-app-surface text-lg leading-none text-app-text active:opacity-70'
 const STEPPER_INPUT_CLASS =
-  'h-10 w-20 rounded border border-app-border bg-app-surface text-center font-medium text-app-text'
+  'h-10 w-20 min-w-0 rounded border border-app-border bg-app-surface text-center font-medium text-app-text'
+const COMPACT_STEPPER_BUTTON_CLASS =
+  'h-9 w-8 shrink-0 rounded border border-app-border bg-app-surface text-base leading-none text-app-text active:opacity-70'
+const COMPACT_STEPPER_INPUT_CLASS =
+  'h-9 min-w-0 flex-1 rounded border border-app-border bg-app-surface text-center text-sm font-medium text-app-text'
 const GROUP_TITLE_CLASS = 'text-xs font-semibold tracking-wide text-app-muted uppercase'
-const UNIT_TOGGLE_CLASS = 'flex overflow-hidden rounded border border-app-border'
+const SECTION_CLASS = 'flex flex-col gap-3 rounded-lg border border-app-border p-3'
+const CARD_CLASS = 'flex flex-col gap-3 rounded border border-app-border p-3'
+const SEGMENT_BUTTON_BASE_CLASS = 'flex-1 px-2 py-2 text-sm'
+const SEGMENT_ACTIVE_CLASS = `${SEGMENT_BUTTON_BASE_CLASS} bg-app-accent font-medium text-app-accent-text`
+const SEGMENT_INACTIVE_CLASS = `${SEGMENT_BUTTON_BASE_CLASS} bg-app-surface text-app-muted active:opacity-70`
+const UNIT_TOGGLE_CLASS = 'flex shrink-0 overflow-hidden rounded border border-app-border'
 const UNIT_TOGGLE_BUTTON_BASE_CLASS = 'px-2 py-0.5 text-xs'
 const UNIT_TOGGLE_ACTIVE_CLASS = `${UNIT_TOGGLE_BUTTON_BASE_CLASS} bg-app-accent text-app-accent-text`
 const UNIT_TOGGLE_INACTIVE_CLASS = `${UNIT_TOGGLE_BUTTON_BASE_CLASS} bg-app-surface text-app-muted active:opacity-70`
+const COPY_BUTTON_CLASS =
+  'shrink-0 rounded border border-app-border px-2 py-1 text-xs text-app-muted active:opacity-70'
 
 export default function CalculatorForm({
   value,
@@ -92,20 +190,65 @@ export default function CalculatorForm({
   onSubmit,
   children,
 }: CalculatorFormProps) {
-  /** Stage 1: both wheels share the same diameter, width and tube type. */
-  const updateWheels = (patch: Partial<WheelSpec>) => {
-    onChange({
-      ...value,
-      bike: {
-        ...value.bike,
-        frontWheel: { ...value.bike.frontWheel, ...patch },
-        rearWheel: { ...value.bike.rearWheel, ...patch },
-      },
-    })
-  }
+  const isProMode = value.isProMode === true
+  const proSettings = resolveProSettings(value)
+  const { bikeType, frontWheel, rearWheel } = value.bike
+  // Stored presets may predate the field, so the effective value is shown.
+  const luggageDistribution =
+    normalizeLuggageDistribution(value.luggageDistribution) ??
+    getDefaultLuggageDistribution(bikeType)
 
   const updateBike = (patch: Partial<CalculationInput['bike']>) => {
     onChange({ ...value, bike: { ...value.bike, ...patch } })
+  }
+
+  /** Basic mode: one control set mirrored into both wheels. */
+  const updateBothWheels = (patch: Partial<WheelSpec>) => {
+    updateBike({
+      frontWheel: { ...frontWheel, ...patch },
+      rearWheel: { ...rearWheel, ...patch },
+    })
+  }
+
+  /** Pro mode: only the wheel the control belongs to. */
+  const updateWheel = (position: WheelPosition, patch: Partial<WheelSpec>) => {
+    if (position === 'front') {
+      updateBike({ frontWheel: { ...frontWheel, ...patch } })
+      return
+    }
+    updateBike({ rearWheel: { ...rearWheel, ...patch } })
+  }
+
+  /** Mode switch: Basic re-aligns the wheels and drops the Pro overrides. */
+  const handleModeChange = (mode: CalculatorMode) => {
+    const nextProMode = mode === 'pro'
+    if (nextProMode === isProMode) {
+      return
+    }
+    triggerHapticSelection()
+    onChange(applyModeSwitch(value, nextProMode))
+  }
+
+  /** A discipline change brings its own wheels (fat: 100 mm tire / 80 mm rim). */
+  const handleBikeTypeChange = (nextBikeType: BikeType) => {
+    if (nextBikeType === bikeType) {
+      return
+    }
+    triggerHapticSelection()
+    onChange(applyBikeType(value, nextBikeType))
+  }
+
+  const handleRidingGoalChange = (ridingGoal: RidingGoal) => {
+    if (ridingGoal === proSettings.ridingGoal) {
+      return
+    }
+    triggerHapticSelection()
+    onChange({ ...value, ridingGoal })
+  }
+
+  const handleCopyFrontToRear = () => {
+    triggerHapticSelection()
+    onChange(syncRearWheelToFront(value))
   }
 
   return (
@@ -116,61 +259,92 @@ export default function CalculatorForm({
         onSubmit()
       }}
     >
+      <SegmentedField
+        ariaLabel="Режим расчёта"
+        onChange={handleModeChange}
+        options={CALCULATOR_MODE_OPTIONS}
+        value={isProMode ? 'pro' : 'basic'}
+      />
+
       <div className="flex flex-col gap-3">
         <p className={GROUP_TITLE_CLASS}>Вес и покрышка</p>
         <NumberField
           id="rider-weight"
           label="Вес райдера, кг"
-          min={0}
+          max={MAX_RIDER_WEIGHT_KG}
+          min={MIN_RIDER_WEIGHT_KG}
           onChange={(riderWeightKg) => onChange({ ...value, riderWeightKg })}
           value={value.riderWeightKg}
         />
         <NumberField
           id="bike-weight"
           label="Вес велосипеда, кг"
-          min={0}
+          max={MAX_BIKE_WEIGHT_KG}
+          min={MIN_BIKE_WEIGHT_KG}
           onChange={(bikeWeightKg) => updateBike({ bikeWeightKg })}
           value={value.bike.bikeWeightKg}
         />
         <NumberField
           id="gear-weight"
           label="Вес снаряжения, кг"
-          min={0}
+          max={MAX_LUGGAGE_WEIGHT_KG}
+          min={MIN_LUGGAGE_WEIGHT_KG}
           onChange={(gearWeightKg) => onChange({ ...value, gearWeightKg })}
           value={value.gearWeightKg}
         />
-        <TireWidthField
-          id="tire-width"
-          label="Ширина покрышки"
-          onChange={(tireWidthMm) => updateWheels({ tireWidthMm })}
-          onUnitChange={onTireWidthUnitChange}
-          tireWidthMm={value.bike.frontWheel.tireWidthMm}
-          unit={tireWidthUnit}
-        />
+        {/* The position of the load only matters once there is luggage to place. */}
+        {value.gearWeightKg > 0 && (
+          <SelectField
+            id="luggage-distribution"
+            label="Распределение груза"
+            onChange={(next) => onChange({ ...value, luggageDistribution: next })}
+            options={LUGGAGE_DISTRIBUTION_OPTIONS}
+            value={luggageDistribution}
+          />
+        )}
+        {!isProMode && (
+          <TireWidthField
+            id="tire-width"
+            label="Ширина покрышки"
+            onChange={(tireWidthMm) => updateBothWheels({ tireWidthMm })}
+            onUnitChange={onTireWidthUnitChange}
+            tireWidthMm={frontWheel.tireWidthMm}
+            unit={tireWidthUnit}
+          />
+        )}
       </div>
+
       <div className="flex flex-col gap-3">
         <p className={GROUP_TITLE_CLASS}>Велосипед и условия</p>
+        {/*
+          Basic mode offers the five core categories (the active discipline is
+          always kept, so a stored Pro preset is never replaced); Pro mode groups
+          all 15 disciplines into <optgroup> categories.
+        */}
         <SelectField
+          groups={isProMode ? getBikeTypeGroups() : undefined}
           id="bike-type"
           label="Тип велосипеда"
-          onChange={(bikeType) => updateBike({ bikeType })}
-          options={BIKE_TYPE_OPTIONS}
-          value={value.bike.bikeType}
+          onChange={handleBikeTypeChange}
+          options={getBikeTypeOptions(isProMode, bikeType)}
+          value={bikeType}
         />
         <SelectField
           id="wheel-diameter"
           label="Диаметр колеса"
-          onChange={(diameter) => updateWheels({ diameter })}
+          onChange={(diameter) => updateBothWheels({ diameter })}
           options={WHEEL_DIAMETER_OPTIONS}
-          value={value.bike.frontWheel.diameter}
+          value={frontWheel.diameter}
         />
-        <SelectField
-          id="tube-type"
-          label="Тип камеры"
-          onChange={(tubeType) => updateWheels({ tubeType })}
-          options={TUBE_TYPE_OPTIONS}
-          value={value.bike.frontWheel.tubeType}
-        />
+        {!isProMode && (
+          <SelectField
+            id="tube-type"
+            label="Тип камеры"
+            onChange={(tubeType) => updateBothWheels({ tubeType })}
+            options={TUBE_TYPE_OPTIONS}
+            value={frontWheel.tubeType}
+          />
+        )}
         <SelectField
           id="surface-type"
           label="Покрытие"
@@ -179,6 +353,67 @@ export default function CalculatorForm({
           value={value.surface}
         />
       </div>
+
+      {isProMode && (
+        <section className={SECTION_CLASS}>
+          <p className={GROUP_TITLE_CLASS}>Pro-настройки</p>
+
+          <div className={FIELD_CLASS}>
+            <p className={LABEL_CLASS}>Цель катания</p>
+            <SegmentedField
+              ariaLabel="Цель катания"
+              onChange={handleRidingGoalChange}
+              options={RIDING_GOAL_SHORT_OPTIONS}
+              value={proSettings.ridingGoal}
+            />
+          </div>
+
+          <div className="grid grid-cols-2 gap-2">
+            <NumberField
+              allowNegative
+              compact
+              id="inflation-temp"
+              label="Темп. накачки, °C"
+              max={TEMPERATURE_INPUT_MAX_C}
+              min={TEMPERATURE_INPUT_MIN_C}
+              onChange={(inflationTempC) => onChange({ ...value, inflationTempC })}
+              step={TEMPERATURE_STEP_C}
+              value={proSettings.inflationTempC}
+            />
+            <NumberField
+              allowNegative
+              compact
+              id="riding-temp"
+              label="Темп. на улице, °C"
+              max={TEMPERATURE_INPUT_MAX_C}
+              min={TEMPERATURE_INPUT_MIN_C}
+              onChange={(ridingTempC) => onChange({ ...value, ridingTempC })}
+              step={TEMPERATURE_STEP_C}
+              value={proSettings.ridingTempC}
+            />
+          </div>
+
+          <WheelCard
+            onTireWidthUnitChange={onTireWidthUnitChange}
+            onWheelChange={(patch) => updateWheel('front', patch)}
+            position="front"
+            showUnitToggle
+            tireWidthUnit={tireWidthUnit}
+            title="Переднее колесо"
+            wheel={frontWheel}
+          />
+          <WheelCard
+            onCopyFromFront={handleCopyFrontToRear}
+            onTireWidthUnitChange={onTireWidthUnitChange}
+            onWheelChange={(patch) => updateWheel('rear', patch)}
+            position="rear"
+            tireWidthUnit={tireWidthUnit}
+            title="Заднее колесо"
+            wheel={rearWheel}
+          />
+        </section>
+      )}
+
       {children}
       <button
         className="rounded bg-app-accent p-2 font-medium text-app-accent-text active:opacity-80"
@@ -196,7 +431,24 @@ interface NumberDraft {
   readonly value: number
 }
 
-function NumberField({ id, label, value, min, max, onChange }: NumberFieldProps) {
+/**
+ * Centered `[ − ] [ input ] [ + ]` stepper.
+ *
+ * `compact` shrinks it into a two-column grid (temperatures), `step` tunes the
+ * increment (0.5 kg, 1 mm rim, 5 °C) and `allowNegative` keeps a leading minus
+ * for winter temperatures.
+ */
+function NumberField({
+  id,
+  label,
+  value,
+  min,
+  max,
+  step = STEPPER_STEP,
+  compact = false,
+  allowNegative = false,
+  onChange,
+}: NumberFieldProps) {
   const [draft, setDraft] = useState<NumberDraft>(() => ({ text: toDraft(value), value }))
 
   // Re-sync the text when the parent replaces the value (preset/reset). Partially
@@ -214,37 +466,43 @@ function NumberField({ id, label, value, min, max, onChange }: NumberFieldProps)
     }
   }
 
+  const handleTextChange = (raw: string) => {
+    const sanitized = allowNegative ? sanitizeSignedDecimalText(raw) : sanitizeDecimalText(raw)
+    const parsedValue = parseNumberDraft(sanitized, value)
+    setDraft({ text: sanitized, value: parsedValue })
+    onChange(parsedValue)
+  }
+
   return (
-    <div className={FIELD_CLASS}>
-      <label className={STEPPER_LABEL_CLASS} htmlFor={id}>
+    <div className={compact ? COMPACT_FIELD_CLASS : FIELD_CLASS}>
+      <label className={compact ? COMPACT_STEPPER_LABEL_CLASS : STEPPER_LABEL_CLASS} htmlFor={id}>
         {label}
       </label>
-      <div className="flex items-center justify-center gap-2">
+      <div
+        className={
+          compact ? 'flex items-center justify-center gap-1' : 'flex items-center justify-center gap-2'
+        }
+      >
         <button
           aria-label={`Уменьшить: ${label}`}
-          className={STEPPER_BUTTON_CLASS}
-          onClick={() => stepBy(-STEPPER_STEP)}
+          className={compact ? COMPACT_STEPPER_BUTTON_CLASS : STEPPER_BUTTON_CLASS}
+          onClick={() => stepBy(-step)}
           type="button"
         >
           −
         </button>
         <input
-          className={STEPPER_INPUT_CLASS}
+          className={compact ? COMPACT_STEPPER_INPUT_CLASS : STEPPER_INPUT_CLASS}
           id={id}
           inputMode="decimal"
-          onChange={(event) => {
-            const rawText = sanitizeDecimalText(event.target.value)
-            const parsedValue = parseNumberDraft(rawText, value)
-            setDraft({ text: rawText, value: parsedValue })
-            onChange(parsedValue)
-          }}
+          onChange={(event) => handleTextChange(event.target.value)}
           type="text"
           value={text}
         />
         <button
           aria-label={`Увеличить: ${label}`}
-          className={STEPPER_BUTTON_CLASS}
-          onClick={() => stepBy(STEPPER_STEP)}
+          className={compact ? COMPACT_STEPPER_BUTTON_CLASS : STEPPER_BUTTON_CLASS}
+          onClick={() => stepBy(step)}
           type="button"
         >
           +
@@ -252,14 +510,6 @@ function NumberField({ id, label, value, min, max, onChange }: NumberFieldProps)
       </div>
     </div>
   )
-}
-interface TireWidthFieldProps {
-  id: string
-  label: string
-  tireWidthMm: number
-  unit: TireWidthUnit
-  onChange: (tireWidthMm: number) => void
-  onUnitChange: (unit: TireWidthUnit) => void
 }
 
 /** Raw text of the width input paired with the value and unit it was typed for. */
@@ -281,6 +531,7 @@ function TireWidthField({
   label,
   tireWidthMm,
   unit,
+  showUnitToggle = true,
   onChange,
   onUnitChange,
 }: TireWidthFieldProps) {
@@ -324,21 +575,23 @@ function TireWidthField({
         <label className={LABEL_CLASS} htmlFor={id}>
           {label}
         </label>
-        <div aria-label="Единица ширины покрышки" className={UNIT_TOGGLE_CLASS} role="group">
-          {TIRE_WIDTH_UNIT_OPTIONS.map((option) => (
-            <button
-              aria-pressed={option.value === unit}
-              className={
-                option.value === unit ? UNIT_TOGGLE_ACTIVE_CLASS : UNIT_TOGGLE_INACTIVE_CLASS
-              }
-              key={option.value}
-              onClick={() => handleUnitChange(option.value)}
-              type="button"
-            >
-              {option.label}
-            </button>
-          ))}
-        </div>
+        {showUnitToggle && (
+          <div aria-label="Единица ширины покрышки" className={UNIT_TOGGLE_CLASS} role="group">
+            {TIRE_WIDTH_UNIT_OPTIONS.map((option) => (
+              <button
+                aria-pressed={option.value === unit}
+                className={
+                  option.value === unit ? UNIT_TOGGLE_ACTIVE_CLASS : UNIT_TOGGLE_INACTIVE_CLASS
+                }
+                key={option.value}
+                onClick={() => handleUnitChange(option.value)}
+                type="button"
+              >
+                {option.label}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
       <div className="flex items-center justify-center gap-2">
         <button
@@ -375,15 +628,129 @@ function TireWidthField({
   )
 }
 
+/**
+ * One wheel of the Pro section: width, setup, rim width / profile / material and
+ * casing.
+ *
+ * The rear card gets a `Скопировать с переднего` shortcut, so a symmetric setup
+ * (rim material included) stays one tap away while asymmetric pressure tuning
+ * remains possible.
+ */
+function WheelCard({
+  position,
+  title,
+  wheel,
+  tireWidthUnit,
+  onTireWidthUnitChange,
+  onWheelChange,
+  showUnitToggle = false,
+  onCopyFromFront,
+}: WheelCardProps) {
+  return (
+    <div className={CARD_CLASS}>
+      <div className="flex items-center justify-between gap-2">
+        <p className="text-sm font-medium">{title}</p>
+        {onCopyFromFront !== undefined && (
+          <button className={COPY_BUTTON_CLASS} onClick={onCopyFromFront} type="button">
+            Скопировать с переднего
+          </button>
+        )}
+      </div>
+      <TireWidthField
+        id={`${position}-tire-width`}
+        label="Ширина покрышки"
+        onChange={(tireWidthMm) => onWheelChange({ tireWidthMm })}
+        onUnitChange={onTireWidthUnitChange}
+        showUnitToggle={showUnitToggle}
+        tireWidthMm={wheel.tireWidthMm}
+        unit={tireWidthUnit}
+      />
+      <SelectField
+        id={`${position}-tube-type`}
+        label="Сетап"
+        onChange={(tubeType) => onWheelChange({ tubeType })}
+        options={TUBE_TYPE_OPTIONS}
+        value={wheel.tubeType}
+      />
+      <NumberField
+        id={`${position}-rim-width`}
+        label="Внутр. ширина обода, мм"
+        max={RIM_INNER_WIDTH_MAX_MM}
+        min={RIM_INNER_WIDTH_MIN_MM}
+        onChange={(rimInnerWidthMm) => onWheelChange({ rimInnerWidthMm })}
+        step={RIM_INNER_WIDTH_STEP_MM}
+        value={wheel.rimInnerWidthMm}
+      />
+      <SelectField
+        id={`${position}-rim-type`}
+        label="Тип обода"
+        onChange={(rimType) => onWheelChange({ rimType })}
+        options={RIM_TYPE_OPTIONS}
+        value={wheel.rimType}
+      />
+      <SelectField
+        id={`${position}-rim-material`}
+        label="Материал обода"
+        onChange={(rimMaterial) => onWheelChange({ rimMaterial })}
+        options={RIM_MATERIAL_OPTIONS}
+        value={wheel.rimMaterial}
+      />
+      <SelectField
+        id={`${position}-casing-type`}
+        label="Каркас (TPI)"
+        onChange={(casingType) => onWheelChange({ casingType })}
+        options={CASING_TYPE_OPTIONS}
+        value={wheel.casingType}
+      />
+    </div>
+  )
+}
 
+/**
+ * Segmented single-choice control (mode switch, riding goal).
+ *
+ * Buttons are `flex-1`, so the control always fits the narrow Telegram viewport
+ * without horizontal overflow, and tapping the active option is a no-op.
+ */
+function SegmentedField<TValue extends string>({
+  ariaLabel,
+  value,
+  options,
+  onChange,
+}: SegmentedFieldProps<TValue>) {
+  return (
+    <div
+      aria-label={ariaLabel}
+      className="flex overflow-hidden rounded-lg border border-app-border"
+      role="group"
+    >
+      {options.map((option) => (
+        <button
+          aria-pressed={option.value === value}
+          className={option.value === value ? SEGMENT_ACTIVE_CLASS : SEGMENT_INACTIVE_CLASS}
+          key={option.value}
+          onClick={() => onChange(option.value)}
+          type="button"
+        >
+          {option.label}
+        </button>
+      ))}
+    </div>
+  )
+}
 
 function SelectField<TValue extends string>({
   id,
   label,
   value,
   options,
+  groups,
   onChange,
 }: SelectFieldProps<TValue>) {
+  // Grouped and flat modes share one lookup for the picked value.
+  const selectableOptions =
+    groups === undefined ? options : groups.flatMap((group) => group.options)
+
   return (
     <div className={FIELD_CLASS}>
       <label className={LABEL_CLASS} htmlFor={id}>
@@ -393,18 +760,28 @@ function SelectField<TValue extends string>({
         className={CONTROL_CLASS}
         id={id}
         onChange={(event) => {
-          const next = options.find((option) => option.value === event.target.value)
+          const next = selectableOptions.find((option) => option.value === event.target.value)
           if (next !== undefined) {
             onChange(next.value)
           }
         }}
         value={value}
       >
-        {options.map((option) => (
-          <option key={option.value} value={option.value}>
-            {option.label}
-          </option>
-        ))}
+        {groups === undefined
+          ? options.map((option) => (
+              <option key={option.value} value={option.value}>
+                {option.label}
+              </option>
+            ))
+          : groups.map((group) => (
+              <optgroup key={group.label} label={group.label}>
+                {group.options.map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {option.label}
+                  </option>
+                ))}
+              </optgroup>
+            ))}
       </select>
     </div>
   )

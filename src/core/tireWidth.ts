@@ -14,13 +14,25 @@ import type { TireWidthUnit } from '@/types/calculator'
 /** Exact definition: 1 in = 25.4 mm. */
 export const MM_PER_INCH = 25.4
 
-/** Narrowest / widest tire width accepted in millimetres. */
+/**
+ * Narrowest / widest tire width accepted in millimetres.
+ *
+ * The upper bound is deliberately 135 mm: modern adventure-gravel and
+ * monster-cross tires (50–65 mm / 2.0"–2.5") must pass through untouched, and
+ * the widest fat-bike casings (up to ~132 mm) still fit. Clamping at 45–50 mm
+ * would silently shrink a gravel setup and skew its pressure.
+ */
 export const TIRE_WIDTH_MIN_MM = 18
-export const TIRE_WIDTH_MAX_MM = 120
+export const TIRE_WIDTH_MAX_MM = 135
 
-/** The same window in inches (down to city tires, up to fat-bike 4.75"). */
-export const TIRE_WIDTH_MIN_INCHES = 0.7
-export const TIRE_WIDTH_MAX_INCHES = 4.75
+/**
+ * The same window in inches (down to city tires, up to fat-bike 5.3").
+ *
+ * Both bounds are rounded inwards (0.71" = 18.0 mm, 5.31" = 134.9 mm), so an
+ * inch input can never produce a stored millimetre width outside the mm window.
+ */
+export const TIRE_WIDTH_MIN_INCHES = 0.71
+export const TIRE_WIDTH_MAX_INCHES = 5.31
 
 /** Stepper increments per unit. */
 export const TIRE_WIDTH_STEP_MM = 1
@@ -103,6 +115,17 @@ export function sanitizeDecimalText(raw: string): string {
     }
   }
   return text
+}
+
+/**
+ * Same as `sanitizeDecimalText`, but keeps a single leading minus, so the
+ * temperature fields can accept negative values (`-10`). The sign is only kept
+ * at the very beginning of the text — anywhere else it is dropped, which keeps
+ * a pasted `10-5` from becoming an invalid number.
+ */
+export function sanitizeSignedDecimalText(raw: string): string {
+  const text = sanitizeDecimalText(raw)
+  return raw.trim().startsWith('-') ? `-${text}` : text
 }
 
 /**
