@@ -41,3 +41,11 @@ Format: `date — step: title` / files / summary (see `.clinerules`).
 - Build: ok (`npm.cmd run build` → `tsc -b` + `vite build`, 33 modules; `npm.cmd run lint` → 0 errors / 0 warnings)
 - Notes: Verified with throwaway SSR smoke entries (deleted afterwards): the form renders labels in the new order (`Вес райдера → Вес велосипеда → Вес снаряжения → Ширина покрышки → Тип велосипеда → Диаметр колеса → Тип камеры → Покрытие`) with 8 stepper buttons and values 75 / 9 / 0 / 28; `loadUserData()` migrates a legacy preset (no ride context) to `riderWeightKg: 82` (profile value), `gearWeightKg: 0`, `surface: 'dry_asphalt'`, keeps valid stored values (`90.5 / 4 / 'roots'`) and sanitizes invalid ones (`-1 / -5 / 'lava'` → defaults), and `saveUserData()` round-trips the extended fields.
 
+## 2026-12-01 — Step 6: GitHub Pages Auto-Deploy Workflow
+- Files created: `.github/workflows/deploy.yml`
+- Files modified: `TASK.md`, `AGENT_LOG.md`
+- Summary: Added a two-job GitHub Actions pipeline that deploys the static bundle to GitHub Pages on every push to `main` (plus `workflow_dispatch`): `build` checks out the repo, sets up Node.js 22 with the `npm` cache, runs `npm ci` + `npm run build`, and uploads `./dist` via `actions/upload-pages-artifact@v3`; `deploy` waits on `build` and publishes with `actions/deploy-pages@v4` into the `github-pages` environment. Permissions are `contents: read` / `pages: write` / `id-token: write`, and the `pages` concurrency group keeps a single non-cancelling deployment in flight. No application code changed.
+- Build: ok (`npm.cmd run build` → `tsc -b` + `vite build`, 33 modules, output `dist/index.html` + `dist/assets/index-*.css|js`)
+- Notes: Local Node used for verification is `v22.23.5`, matching the workflow's `node-version: 22`. GitHub still requires a one-time manual switch in **Settings → Pages → Source = GitHub Actions** for the first deploy to succeed.
+
+
