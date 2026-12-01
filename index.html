@@ -4,6 +4,13 @@
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!--
+      Telegram Mini App SDK. Kept synchronous (no defer/async) and placed before
+      the app bundle so `window.Telegram.WebApp` — `initData`, `openInvoice`,
+      `openTelegramLink` — always exists by the time React mounts. The bundle
+      itself is a module script, i.e. deferred, so it always runs after this.
+    -->
+    <script src="https://telegram.org/js/telegram-web-app.js"></script>
     <title>Tire Pressure Calc</title>
   </head>
   <body>

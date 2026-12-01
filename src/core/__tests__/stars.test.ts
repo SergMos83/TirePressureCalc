@@ -26,6 +26,8 @@ import type { StarsErrorCode, StarsFetch, StarsRequestInit, StarsResponse } from
 
 const TEST_API_URL = 'https://stars.example.test'
 const INVOICE_URL = 'https://t.me/$stars-test-invoice'
+/** `initData` of a mini app opened from a real Telegram client. */
+const INIT_DATA = 'query_id=test'
 
 function jsonResponse(payload: unknown, status = 200): StarsResponse {
   return {
@@ -54,17 +56,19 @@ function recordingFetch(payload: unknown): { fetchImpl: StarsFetch; requests: st
 }
 
 /**
- * Installs a minimal `Telegram.WebApp` on `globalThis` for one test and restores
- * the previous value afterwards, so the "inside Telegram" branches are testable
+ * Installs a `Telegram.WebApp` stub on `globalThis` for one test and restores the
+ * previous value afterwards, so the "inside Telegram" branches are testable
  * without a real client.
+ *
+ * The stub is passed as a plain object, so a test can omit `openInvoice` (older
+ * clients), omit `initData` (partially initialized webview) or combine
+ * `openTelegramLink` with `initData` — exactly the combinations that used to be
+ * misreported as `outside_telegram`.
  */
-async function withStubTelegram<T>(
-  openInvoice: (invoiceUrl: string, callback?: (status: string) => void) => unknown,
-  run: () => Promise<T>,
-): Promise<T> {
+async function withStubTelegram<T>(webApp: unknown, run: () => Promise<T>): Promise<T> {
   const scope = globalThis as unknown as { Telegram?: unknown }
   const previous = scope.Telegram
-  scope.Telegram = { WebApp: { initData: 'query_id=test', openInvoice } }
+  scope.Telegram = { WebApp: webApp }
 
   try {
     return await run()
@@ -214,10 +218,13 @@ describe('@/services/stars', () => {
     const openedUrls: string[] = []
 
     const outcome = await withStubTelegram(
-      (invoiceUrl, callback) => {
-        openedUrls.push(invoiceUrl)
-        callback?.('paid')
-        return undefined
+      {
+        initData: INIT_DATA,
+        openInvoice: (invoiceUrl: string, callback?: (status: string) => void) => {
+          openedUrls.push(invoiceUrl)
+          callback?.('paid')
+          return undefined
+        },
       },
       () =>
         openStarsDonation(26, {
@@ -237,9 +244,12 @@ describe('@/services/stars', () => {
       ['something-new', 'failed'],
     ] as const) {
       const outcome = await withStubTelegram(
-        (_invoiceUrl, callback) => {
-          callback?.(status)
-          return undefined
+        {
+          initData: INIT_DATA,
+          openInvoice: (_invoiceUrl: string, callback?: (status: string) => void) => {
+            callback?.(status)
+            return undefined
+          },
         },
         () =>
           openStarsDonation(29, {
@@ -253,7 +263,7 @@ describe('@/services/stars', () => {
 
   test('inside Telegram without a backend the outcome is not_configured', async () => {
     const outcome = await withStubTelegram(
-      () => undefined,
+      { initData: INIT_DATA, openInvoice: () => undefined },
       () =>
         openStarsDonation(26, {
           fetchImpl: recordingFetch({ invoiceUrl: INVOICE_URL }).fetchImpl,
@@ -265,7 +275,7 @@ describe('@/services/stars', () => {
 
   test('a failing handler inside Telegram resolves to a calm error outcome', async () => {
     const outcome = await withStubTelegram(
-      () => undefined,
+      { initData: INIT_DATA, openInvoice: () => undefined },
       () =>
         openStarsDonation(26, {
           apiUrl: TEST_API_URL,
@@ -274,5 +284,93 @@ describe('@/services/stars', () => {
     )
 
     assert.equal(outcome, 'error')
+  })
+
+  test('an older client without openInvoice opens the fetched invoice via openTelegramLink', async () => {
+    const openedLinks: string[] = []
+    const requests: { url: string; init: StarsRequestInit }[] = []
+    const fetchImpl: StarsFetch = (url, init) => {
+      requests.push({ url, init })
+      return Promise.resolve(jsonResponse({ invoiceUrl: INVOICE_URL }))
+    }
+
+    const outcome = await withStubTelegram(
+      {
+        initData: INIT_DATA,
+        // No `openInvoice`: exactly the client that used to be reported as
+        // `outside_telegram`.
+        openTelegramLink: (url: string) => {
+          openedLinks.push(url)
+          return Promise.resolve()
+        },
+      },
+      () => openStarsDonation(26, { apiUrl: TEST_API_URL, fetchImpl }),
+    )
+
+    assert.equal(outcome, 'pending')
+    assert.deepEqual(openedLinks, [INVOICE_URL])
+    assert.equal(requests.length, 1)
+    assert.equal(requests[0].url, `${TEST_API_URL}/create-invoice`)
+    assert.deepEqual(JSON.parse(requests[0].init.body), { amount: 26, initData: INIT_DATA })
+  })
+
+  test('openInvoice missing without initData is still outside Telegram', async () => {
+    const { fetchImpl, requests } = recordingFetch({ invoiceUrl: INVOICE_URL })
+
+    // A `Telegram.WebApp` object with no payment API and no `initData` is a
+    // stale stub of a plain browser session.
+    const outcome = await withStubTelegram({}, () =>
+      openStarsDonation(26, { apiUrl: TEST_API_URL, fetchImpl }),
+    )
+
+    assert.equal(outcome, 'outside_telegram')
+    assert.deepEqual(requests, [])
+  })
+
+  test('no payment API at all inside Telegram reports unsupported_client, not outside_telegram', async () => {
+    const { fetchImpl, requests } = recordingFetch({ invoiceUrl: INVOICE_URL })
+
+    const outcome = await withStubTelegram({ initData: INIT_DATA }, () =>
+      openStarsDonation(26, { apiUrl: TEST_API_URL, fetchImpl }),
+    )
+
+    assert.equal(outcome, 'unsupported_client')
+    // Nothing can open the invoice, so no invoice is requested at all.
+    assert.deepEqual(requests, [])
+  })
+
+  test('a throwing openTelegramLink resolves to failed', async () => {
+    const outcome = await withStubTelegram(
+      {
+        initData: INIT_DATA,
+        openTelegramLink: () => {
+          throw new Error('not supported')
+        },
+      },
+      () =>
+        openStarsDonation(26, {
+          apiUrl: TEST_API_URL,
+          fetchImpl: recordingFetch({ invoiceUrl: INVOICE_URL }).fetchImpl,
+        }),
+    )
+
+    assert.equal(outcome, 'failed')
+  })
+
+  test('an asynchronously rejected openTelegramLink still resolves to pending', async () => {
+    const outcome = await withStubTelegram(
+      {
+        initData: INIT_DATA,
+        openTelegramLink: () => Promise.reject(new Error('not supported')),
+      },
+      () =>
+        openStarsDonation(26, {
+          apiUrl: TEST_API_URL,
+          fetchImpl: recordingFetch({ invoiceUrl: INVOICE_URL }).fetchImpl,
+        }),
+    )
+
+    // The link was handed over; the rejection must not surface as an error.
+    assert.equal(outcome, 'pending')
   })
 })

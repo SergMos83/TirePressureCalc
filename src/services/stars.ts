@@ -21,6 +21,11 @@ import type {
  * UI can show an inline Russian message instead of an unhandled rejection.
  * Outside Telegram, or when `VITE_STARS_API_URL` is not configured, the flow
  * stops before any network request is made.
+ *
+ * "Inside Telegram" is decided by the presence of `window.Telegram.WebApp` plus
+ * the invoice APIs it exposes — never by `openInvoice` alone: older clients and
+ * partially initialized webviews expose `initData` without it, and reporting
+ * `outside_telegram` for them was the false positive this module now avoids.
  */
 
 /** Telegram's minimum amount for a Stars invoice. */
@@ -137,7 +142,7 @@ export async function requestStarsInvoice(
 
 /**
  * Full donation flow: guards the environment, requests the invoice and opens
- * the native Telegram payment sheet.
+ * the native Telegram payment sheet (or hands the link to the client).
  *
  * Never rejects — every branch maps onto `StarsDonationOutcome`, so the UI can
  * render exactly one status line per tap.
@@ -148,18 +153,31 @@ export async function openStarsDonation(
 ): Promise<StarsDonationOutcome> {
   const webApp = readTelegramWebApp()
   if (webApp === null) {
-    // Plain desktop browser: there is no payment sheet to open.
+    // Plain desktop browser: `window.Telegram` is never injected there.
     return 'outside_telegram'
+  }
+
+  const initData = readInitData(webApp)
+  const canOpenInvoice = typeof webApp.openInvoice === 'function'
+  const canOpenTelegramLink = typeof webApp.openTelegramLink === 'function'
+  if (!canOpenInvoice && !canOpenTelegramLink) {
+    // No payment API at all. `initData` still proves we are inside Telegram
+    // (e.g. a webview where the Telegram script loaded partially), so claiming
+    // "outside Telegram" here would be the very false positive we avoid.
+    return initData === undefined ? 'outside_telegram' : 'unsupported_client'
   }
 
   let invoiceUrl: string
   try {
-    invoiceUrl = await requestStarsInvoice(amountStars, readInitData(webApp), options)
+    invoiceUrl = await requestStarsInvoice(amountStars, initData, options)
   } catch (error) {
     return toDonationOutcome(error)
   }
 
-  return openInvoiceSheet(webApp, invoiceUrl)
+  if (canOpenInvoice) {
+    return openInvoiceSheet(webApp, invoiceUrl)
+  }
+  return openInvoiceLink(webApp, invoiceUrl)
 }
 
 /**
@@ -227,14 +245,18 @@ function readInvoiceUrl(payload: unknown): string | null {
  * Reads `window.Telegram.WebApp` structurally — `window` itself is not part of
  * the Node type environment the tests use, while `globalThis` is the same
  * object inside a browser.
+ *
+ * The object is returned as soon as it exists: `openInvoice` is deliberately
+ * *not* required here, because older clients and partially initialized
+ * webviews expose `initData` without it (see `openStarsDonation`).
  */
 function readTelegramWebApp(): TelegramInvoiceWebApp | null {
   const scope = globalThis as unknown as { Telegram?: TelegramWebAppGlobal }
-  const webApp = scope.Telegram?.WebApp
-  if (webApp === undefined || typeof webApp.openInvoice !== 'function') {
+  const webApp: unknown = scope.Telegram?.WebApp
+  if (typeof webApp !== 'object' || webApp === null) {
     return null
   }
-  return webApp
+  return webApp as TelegramInvoiceWebApp
 }
 
 function readInitData(webApp: TelegramInvoiceWebApp): string | undefined {
@@ -252,6 +274,12 @@ function openInvoiceSheet(
   webApp: TelegramInvoiceWebApp,
   invoiceUrl: string,
 ): Promise<StarsDonationOutcome> {
+  if (typeof webApp.openInvoice !== 'function') {
+    // Caller checked the capability; keep the promise contract even if a client
+    // removes the method between the check and the call.
+    return Promise.resolve<StarsDonationOutcome>('failed')
+  }
+
   return new Promise<StarsDonationOutcome>((resolve) => {
     let settled = false
     const finish = (outcome: StarsDonationOutcome): void => {
@@ -263,7 +291,7 @@ function openInvoiceSheet(
     }
 
     try {
-      const result: unknown = webApp.openInvoice(invoiceUrl, (status) =>
+      const result: unknown = webApp.openInvoice?.(invoiceUrl, (status) =>
         finish(normalizeInvoiceStatus(status)),
       )
       if (isPromiseLike(result)) {
@@ -276,6 +304,36 @@ function openInvoiceSheet(
       finish('failed')
     }
   })
+}
+
+/**
+ * Fallback for clients that expose no `openInvoice` (older Telegram builds,
+ * partially initialized webviews).
+ *
+ * The already fetched `https://t.me/$…` invoice link is handed to the Telegram
+ * client itself, which opens the payment screen in its own context. The mini app
+ * cannot observe the result of that payment, so the calm `pending` outcome is
+ * reported — it is never `outside_telegram`, because `initData` proved we are
+ * inside Telegram.
+ */
+function openInvoiceLink(
+  webApp: TelegramInvoiceWebApp,
+  invoiceUrl: string,
+): StarsDonationOutcome {
+  if (typeof webApp.openTelegramLink !== 'function') {
+    return 'failed'
+  }
+
+  try {
+    const result: unknown = webApp.openTelegramLink(invoiceUrl)
+    if (isPromiseLike(result)) {
+      // Newer clients return a promise; the UI does not wait for the payment.
+      void Promise.resolve(result).catch(() => undefined)
+    }
+    return 'pending'
+  } catch {
+    return 'failed'
+  }
 }
 
 function normalizeInvoiceStatus(rawStatus: unknown): StarsPaymentStatus {

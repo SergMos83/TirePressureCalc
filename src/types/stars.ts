@@ -11,11 +11,13 @@ export type StarsPaymentStatus = 'paid' | 'cancelled' | 'failed' | 'pending'
 
 /**
  * Everything a donation attempt can end with — the payment statuses plus the
- * fallback branches the UI has to explain (no backend yet, desktop browser).
+ * fallback branches the UI has to explain (no backend yet, desktop browser,
+ * a Telegram client that exposes no invoice API at all).
  */
 export type StarsDonationOutcome =
   | StarsPaymentStatus
   | 'outside_telegram'
+  | 'unsupported_client'
   | 'not_configured'
   | 'error'
 
@@ -58,8 +60,19 @@ export type StarsFetch = (url: string, init: StarsRequestInit) => Promise<StarsR
 export interface TelegramInvoiceWebApp {
   /** Raw `initData` string, forwarded to the invoice handler (often empty). */
   readonly initData?: string
-  /** Opens the native invoice sheet; newer clients also return a promise. */
-  openInvoice(invoiceUrl: string, callback?: (status: string) => void): unknown
+  /**
+   * Opens the native invoice sheet; newer clients also return a promise.
+   *
+   * Optional on purpose: older clients and partially initialized webviews
+   * expose `initData` without `openInvoice`, which must not be mistaken for
+   * "opened outside Telegram".
+   */
+  readonly openInvoice?: (invoiceUrl: string, callback?: (status: string) => void) => unknown
+  /**
+   * Hands a `https://t.me/…` link to the Telegram client. Used as the fallback
+   * when the client has no `openInvoice`.
+   */
+  readonly openTelegramLink?: (url: string) => unknown
 }
 
 /** Shape of `window.Telegram` (only `WebApp` is used). */

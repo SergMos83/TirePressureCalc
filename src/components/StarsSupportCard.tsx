@@ -42,6 +42,10 @@ const FEEDBACK_VIEWS: Record<StarsFeedback, FeedbackView> = {
     tone: 'neutral',
     text: 'Откройте мини-приложение в Telegram, чтобы отправить звёзды.',
   },
+  unsupported_client: {
+    tone: 'neutral',
+    text: 'Обновите Telegram, чтобы поддержать проект звёздами.',
+  },
   invalid_amount: {
     tone: 'error',
     text: `Введите целое число от ${STARS_MIN_AMOUNT} до ${STARS_MAX_AMOUNT} ⭐️.`,
