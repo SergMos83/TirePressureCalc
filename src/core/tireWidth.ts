@@ -71,22 +71,68 @@ export function stepTireWidth(
 }
 
 /**
+ * Normalizes a decimal separator for parsing: trims the text and replaces the
+ * comma inserted by Russian mobile keyboards with a dot (`2,25` → `2.25`).
+ *
+ * Shared by every numeric input (`src/core` is the only place that parses text).
+ */
+export function normalizeDecimalSeparator(raw: string): string {
+  return raw.trim().replace(',', '.')
+}
+
+/**
+ * Cleans text as it is typed into a decimal field.
+ *
+ * Digits and a single decimal separator are kept, everything else (letters,
+ * spaces, signs, duplicated separators) is dropped, so a pasted or mistyped
+ * value can never corrupt the form state. The separator itself is preserved as
+ * typed (`,` or `.`) so the keyboard feels native, and a trailing separator
+ * survives to keep half-typed values like `2,` editable.
+ */
+export function sanitizeDecimalText(raw: string): string {
+  let text = ''
+  let hasSeparator = false
+  for (const char of raw) {
+    if (char >= '0' && char <= '9') {
+      text += char
+      continue
+    }
+    if (!hasSeparator && (char === ',' || char === '.')) {
+      text += char
+      hasSeparator = true
+    }
+  }
+  return text
+}
+
+/**
+ * Parses a decimal number typed with either `,` or `.`.
+ * Returns `null` for an empty or malformed field, so the caller decides whether
+ * that means `0` (weights) or "keep the previous value" (tire width).
+ */
+export function parseDecimalInput(raw: string): number | null {
+  const text = normalizeDecimalSeparator(raw)
+  if (text === '') {
+    return null
+  }
+  const parsed = Number(text)
+  return Number.isFinite(parsed) ? parsed : null
+}
+
+/**
  * Parses manual input typed in `unit` into stored millimetres.
  *
- * An empty or malformed field keeps `fallbackTireWidthMm`, so half-typed values
- * (`0.`) never corrupt the model; valid numbers are clamped to the unit window.
+ * Both `,` and `.` are accepted as the decimal separator. An empty or malformed
+ * field keeps `fallbackTireWidthMm`, so half-typed values (`0.`) never corrupt
+ * the model; valid numbers are clamped to the unit window.
  */
 export function parseTireWidthInput(
   raw: string,
   unit: TireWidthUnit,
   fallbackTireWidthMm: number,
 ): number {
-  const text = raw.trim()
-  if (text === '') {
-    return fallbackTireWidthMm
-  }
-  const parsed = Number(text)
-  if (!Number.isFinite(parsed)) {
+  const parsed = parseDecimalInput(raw)
+  if (parsed === null) {
     return fallbackTireWidthMm
   }
   return unit === 'mm' ? clampTireWidthMm(parsed) : inchesToTireWidthMm(clampTireWidthInches(parsed))

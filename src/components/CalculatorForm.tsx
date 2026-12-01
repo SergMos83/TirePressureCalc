@@ -10,7 +10,9 @@ import {
   TIRE_WIDTH_STEP_INCHES,
   TIRE_WIDTH_STEP_MM,
   formatTireWidth,
+  parseDecimalInput,
   parseTireWidthInput,
+  sanitizeDecimalText,
   stepTireWidth,
 } from '@/core/tireWidth'
 import { triggerHapticImpact } from '@/telegram/webApp'
@@ -22,6 +24,11 @@ import type { CalculationInput, TireWidthUnit, WheelSpec } from '@/types/calcula
  * The form is controlled: every edit is reported through `onChange` as a new
  * immutable `CalculationInput`. The only local state is the raw text of number
  * inputs, so partially typed values (e.g. `72.`) stay editable.
+ *
+ * Every numeric field is a `type="text"` + `inputMode="decimal"` input, so the
+ * comma of Russian mobile keyboards is accepted: the text is sanitized by
+ * `sanitizeDecimalText` and parsed by the `@/core/tireWidth` helpers, which
+ * treat `,` and `.` as the same decimal separator.
  *
  * Tire width is always stored in millimetres; `tireWidthUnit` only changes how
  * it is displayed and stepped (`мм` / `дюймы`), so toggling the unit never
@@ -226,8 +233,8 @@ function NumberField({ id, label, value, min, max, onChange }: NumberFieldProps)
           id={id}
           inputMode="decimal"
           onChange={(event) => {
-            const rawText = event.target.value
-            const parsedValue = parseDraft(rawText, value)
+            const rawText = sanitizeDecimalText(event.target.value)
+            const parsedValue = parseNumberDraft(rawText, value)
             setDraft({ text: rawText, value: parsedValue })
             onChange(parsedValue)
           }}
@@ -347,7 +354,7 @@ function TireWidthField({
           id={id}
           inputMode="decimal"
           onChange={(event) => {
-            const rawText = event.target.value
+            const rawText = sanitizeDecimalText(event.target.value)
             const next = parseTireWidthInput(rawText, unit, tireWidthMm)
             setDraft({ text: rawText, tireWidthMm: next, unit })
             onChange(next)
@@ -407,13 +414,15 @@ function toDraft(value: number): string {
   return String(value)
 }
 
-/** `''` means "cleared field" → 0; malformed input keeps the previous value. */
-function parseDraft(raw: string, fallback: number): number {
+/**
+ * `''` means "cleared field" → 0; malformed input keeps the previous value.
+ * Both `,` and `.` are accepted as the decimal separator.
+ */
+function parseNumberDraft(raw: string, fallback: number): number {
   if (raw.trim() === '') {
     return 0
   }
-  const parsed = Number(raw)
-  return Number.isFinite(parsed) ? parsed : fallback
+  return parseDecimalInput(raw) ?? fallback
 }
 
 /** Rounds to 1 decimal place (0.5 steps stay clean) and clamps to the bounds. */

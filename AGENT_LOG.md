@@ -76,6 +76,14 @@ Format: `date — step: title` / files / summary (see `.clinerules`).
 - Build: ok (`npm.cmd run build` → `tsc -b` + `vite build`, 35 modules; `npm.cmd run lint` → 0 errors / 0 warnings)
 - Notes: A throwaway SSR probe (deleted afterwards) confirmed the DOM order `fields → result («Переднее колесо») → «Рассчитать»`, that the `scroll-mt-4` wrapper is present with a result and absent without one, and that the form still renders standalone without children. Existing behaviour kept intact: the success haptic, `saveUserData()` on submit, and result clearing on any form edit (which also removes the wrapper).
 
+## 2026-12-01 — Step 10: Comma Decimal Separator in All Numeric Inputs (TASK.md "Step 4.2")
+- Files created: — (a temporary SSR probe `src/__probe.tsx` + `.probe-out/` were used for verification and deleted)
+- Files modified: `TASK.md`, `src/core/tireWidth.ts`, `src/components/CalculatorForm.tsx`, `AGENT_LOG.md`
+- Summary: Russian mobile keypads type `,` as the decimal separator, so `2,25` / `75,5` used to be dropped to `2` / `75` (`Number('2,25')` → `NaN`); `src/core/tireWidth.ts` now exports the pure helpers `normalizeDecimalSeparator` (`raw.trim().replace(',', '.')`), `sanitizeDecimalText` (keeps digits + a single separator, preserving the separator as typed and surviving a half-typed `2,` while dropping letters/signs/extra separators) and `parseDecimalInput` (`number | null`), and `parseTireWidthInput` parses through them. `CalculatorForm` sanitizes on every keystroke of the rider / bike / gear weight fields and of the tire width field in both `мм` and `дюймы` (still `type="text"` + `inputMode="decimal"`, so the mobile comma key is not blocked), with `parseNumberDraft` keeping the old semantics (cleared → `0`, malformed → previous value). Stepper `−` / `+` buttons, their `0.5` / `1 mm` / `0.05 in` steps, the clamping and the haptics are untouched.
+- Build: ok (`npm.cmd run build` → `tsc -b` + `vite build`, 35 modules; `npm.cmd run lint` → 0 errors / 0 warnings)
+- Notes: A throwaway SSR probe (deleted afterwards) verified the helpers (`'75,5'` → `75.5`, `'28,5'` mm → `29` mm, `'2,25'` in → `57.2` mm, `'4,8'` in → `120.7` mm, `','` keeps the fallback width, `'abc'` → `''`, `'1,2,3'` → `'1,23'`, `'-5'` → `'5'`) and the rendered form (4 numeric inputs, all `type="text"` + `inputmode="decimal"`, 10 `type="button"` = 8 steppers + 2 unit-toggle, width shown as `28`). TypeScript stays strict (`number | null` instead of `any`), and no other numeric input exists in the app.
+
+
 
 
 
