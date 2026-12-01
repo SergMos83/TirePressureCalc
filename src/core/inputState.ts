@@ -4,6 +4,7 @@ import {
   TEMPERATURE_INPUT_MIN_C,
   getDefaultLuggageDistribution,
   getDefaultWheelSpec,
+  getTireWidthForWheelDiameter,
   normalizeLuggageDistribution,
 } from '@/core/defaults'
 import type {
@@ -12,7 +13,8 @@ import type {
   CalculationInput,
   LuggageDistribution,
   ProSettings,
-  RidingGoal,
+  RidePriority,
+  WheelDiameter,
   WheelSpec,
 } from '@/types/calculator'
 
@@ -41,8 +43,8 @@ export function syncRearWheelToFront(input: CalculationInput): CalculationInput 
  *
  * Leaving Pro mode aligns the rear wheel with the front one (rim material
  * included) and resets the Pro-only overrides to their neutral values
- * (`balance` goal, `20 °C` / `20 °C`), so Basic mode can never calculate with a
- * hidden comfort or temperature setting the user no longer sees.
+ * (`balance` priority, `20 °C` / `20 °C`), so Basic mode can never calculate with
+ * a hidden comfort, speed or temperature setting the user no longer sees.
  */
 export function applyModeSwitch(input: CalculationInput, isProMode: boolean): CalculationInput {
   if (isProMode) {
@@ -52,7 +54,7 @@ export function applyModeSwitch(input: CalculationInput, isProMode: boolean): Ca
   return {
     ...syncRearWheelToFront(input),
     isProMode: false,
-    ridingGoal: DEFAULT_PRO_SETTINGS.ridingGoal,
+    ridePriority: DEFAULT_PRO_SETTINGS.ridePriority,
     inflationTempC: DEFAULT_PRO_SETTINGS.inflationTempC,
     ridingTempC: DEFAULT_PRO_SETTINGS.ridingTempC,
   }
@@ -81,17 +83,52 @@ export function applyBikeType(input: CalculationInput, bikeType: BikeType): Calc
 }
 
 /**
+ * Applies a wheel-size change to both wheels.
+ *
+ * The diameter is the only thing that moves for most disciplines, so a 28 mm
+ * road tire finally ridden on 650b keeps its width. A folding bike is the one
+ * exception: its 16" wheel takes ~35 mm where the 20" balloon runs ~45 mm, so
+ * switching the wheel size also applies the casing that fits it
+ * (`getTireWidthForWheelDiameter()`).
+ */
+export function applyWheelDiameter(
+  input: CalculationInput,
+  diameter: WheelDiameter,
+): CalculationInput {
+  const { frontWheel, rearWheel } = input.bike
+  if (frontWheel.diameter === diameter && rearWheel.diameter === diameter) {
+    return input
+  }
+
+  const tireWidthMm = getTireWidthForWheelDiameter(input.bike.bikeType, diameter)
+  const patch: Partial<WheelSpec> = tireWidthMm === null ? { diameter } : { diameter, tireWidthMm }
+
+  return {
+    ...input,
+    bike: {
+      ...input.bike,
+      frontWheel: { ...frontWheel, ...patch },
+      rearWheel: { ...rearWheel, ...patch },
+    },
+  }
+}
+
+/**
  * Reads the Pro-mode settings of any source (form input or stored preset),
  * filling gaps with the neutral defaults and clamping the temperatures to the
  * stepper window so the UI never shows an unreachable value.
  *
- * The three-position goal is normalized too: presets stored before it existed
- * (or carrying an unknown value) fall back to `'balance'`.
+ * The ride priority is normalized too: presets stored before it existed (or
+ * carrying an unknown value) fall back to `'balance'`, and Basic mode is always
+ * `'balance'` no matter what the source says.
  */
 export function resolveProSettings(source: Partial<ProSettings>): ProSettings {
+  const isProMode = source.isProMode === true
   return {
-    isProMode: source.isProMode === true,
-    ridingGoal: resolveRidingGoal(source.ridingGoal),
+    isProMode,
+    ridePriority: isProMode
+      ? resolveRidePriority(source.ridePriority)
+      : DEFAULT_PRO_SETTINGS.ridePriority,
     inflationTempC: resolveTemperatureC(
       source.inflationTempC,
       DEFAULT_PRO_SETTINGS.inflationTempC,
@@ -100,11 +137,11 @@ export function resolveProSettings(source: Partial<ProSettings>): ProSettings {
   }
 }
 
-/** Missing, legacy or malformed goals fall back to the neutral `balance`. */
-function resolveRidingGoal(ridingGoal: RidingGoal | undefined): RidingGoal {
-  return ridingGoal === 'comfort' || ridingGoal === 'speed' || ridingGoal === 'balance'
-    ? ridingGoal
-    : DEFAULT_PRO_SETTINGS.ridingGoal
+/** Missing, legacy or malformed priorities fall back to the neutral `balance`. */
+function resolveRidePriority(ridePriority: RidePriority | undefined): RidePriority {
+  return ridePriority === 'comfort' || ridePriority === 'speed' || ridePriority === 'balance'
+    ? ridePriority
+    : DEFAULT_PRO_SETTINGS.ridePriority
 }
 
 /** Missing or malformed temperatures fall back; valid ones are clamped to the UI window. */
@@ -120,7 +157,7 @@ function resolveTemperatureC(temperatureC: number | undefined, fallbackC: number
  * can nudge the user to press "Обновить".
  *
  * Compares exactly the parameters a preset stores (discipline, weights, surface,
- * luggage distribution, mode, riding goal, temperatures and both wheel specs).
+ * luggage distribution, mode, ride priority, temperatures and both wheel specs).
  * Optional fields are resolved first, so a preset saved before those fields
  * existed is compared against the neutral defaults instead of looking
  * "modified".
@@ -147,7 +184,7 @@ export function hasUnsavedPresetChanges(
     !isSameValue(input.gearWeightKg, activeBike.gearWeightKg) ||
     !isSameValue(input.bike.bikeWeightKg, activeBike.bikeWeightKg) ||
     inputPro.isProMode !== presetPro.isProMode ||
-    inputPro.ridingGoal !== presetPro.ridingGoal ||
+    inputPro.ridePriority !== presetPro.ridePriority ||
     !isSameValue(inputPro.inflationTempC, presetPro.inflationTempC) ||
     !isSameValue(inputPro.ridingTempC, presetPro.ridingTempC) ||
     !isSameWheel(input.bike.frontWheel, activeBike.frontWheel) ||

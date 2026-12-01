@@ -1,3 +1,4 @@
+import { effectiveMaximumPressureBar } from '@/core/calculator'
 import {
   BIKE_TYPE_EMOJI,
   BIKE_TYPE_LABELS,
@@ -14,7 +15,7 @@ import type {
   CalculationInput,
   LuggageDistribution,
   PressureResult,
-  RidingGoal,
+  RidePriority,
   RimMaterial,
   SurfaceType,
   TubeType,
@@ -30,6 +31,15 @@ import type {
  * (`@/components/ResultDisplay`) copies the returned text through
  * `@/telegram/webApp`.
  */
+
+/**
+ * Signature closing every shared calculation.
+ *
+ * It is the exact, unstyled line `"расчитано в боте"` — no emoji, no trailing
+ * punctuation — so the digest always states where the numbers come from and the
+ * line is easy to assert on.
+ */
+export const CALCULATION_SIGNATURE = 'расчитано в боте'
 
 /** Emoji used when a stored preset carries an unknown discipline. */
 const FALLBACK_BIKE_EMOJI = '🚴'
@@ -56,8 +66,9 @@ const LUGGAGE_DISTRIBUTION_LABELS_MAP: ReadonlyMap<LuggageDistribution, string> 
  *
  * Layout: header with the discipline emoji, weights, tire setup, the pressure
  * itself and then the optional Pro-mode notes (luggage position, temperature
- * compensation, the three-position riding goal, carbon rims, ETRTO hookless
- * limit) — one fact per line, so it survives narrow Telegram bubbles.
+ * compensation, the ride priority, carbon rims, ETRTO hookless limit, per-width
+ * pressure ceiling) — one fact per line, so it survives narrow Telegram bubbles.
+ * The block always ends with `CALCULATION_SIGNATURE`.
  *
  * @param input The setup that produced `result` (same one shown in the form).
  * @param result Output of `calculateTirePressure`.
@@ -92,9 +103,9 @@ export function formatCalculationSummary(
     }
   }
 
-  const goalLine = buildGoalLine(proSettings.isProMode, proSettings.ridingGoal, result)
-  if (goalLine !== null) {
-    lines.push(goalLine)
+  const priorityLine = buildRidePriorityLine(proSettings.ridePriority, result)
+  if (priorityLine !== null) {
+    lines.push(priorityLine)
   }
 
   const rimMaterialLine = buildRimMaterialLine(input.bike.frontWheel, input.bike.rearWheel)
@@ -106,28 +117,55 @@ export function formatCalculationSummary(
     lines.push('⚠️ Учтён лимит ETRTO Hookless (макс. 5.0 bar)')
   }
 
+  const widthCeilingLine = buildWidthCeilingLine(input, result)
+  if (widthCeilingLine !== null) {
+    lines.push(widthCeilingLine)
+  }
+
+  lines.push(CALCULATION_SIGNATURE)
+
   return lines.join('\n')
 }
 
 /**
- * Goal note of the three-position toggle.
+ * Note of the casing capacity clamp.
  *
- * `'balance'` is the neutral default and stays silent; `'comfort'` and
- * `'speed'` describe the pressure deviation they applied.
+ * A casing that wide cannot hold more air safely, so the engine capped the
+ * pressure at `effectiveMaximumPressureBar()` — the discipline window of the
+ * bike (BMX, cargo, folding) or its per-width capacity. The line reports the
+ * tightest limit that applied and stays silent unless the clamp triggered.
  */
-function buildGoalLine(
-  isProMode: boolean,
-  ridingGoal: RidingGoal,
-  result: PressureResult,
-): string | null {
-  if (!isProMode) {
+function buildWidthCeilingLine(input: CalculationInput, result: PressureResult): string | null {
+  const ceilings: number[] = []
+  if (result.frontMaxWidthCeilingApplied === true) {
+    ceilings.push(effectiveMaximumPressureBar(input.bike.bikeType, input.bike.frontWheel))
+  }
+  if (result.rearMaxWidthCeilingApplied === true) {
+    ceilings.push(effectiveMaximumPressureBar(input.bike.bikeType, input.bike.rearWheel))
+  }
+  if (ceilings.length === 0) {
     return null
   }
-  if (ridingGoal === 'comfort') {
-    return `🛋 Режим: Комфорт (−7% давления, ~+${result.comfortWattDelta ?? 0} Вт)`
+
+  return `⚠️ Предел для ширины покрышки: макс. ${formatBar(Math.min(...ceilings))} bar`
+}
+
+/**
+ * Ride priority note of the three-position Pro toggle.
+ *
+ * `'balance'` is the neutral calibrated baseline, so it stays silent: the digest
+ * only mentions the priority when the numbers actually deviate from it (and
+ * Basic mode, which `resolveProSettings` pins to `'balance'`, never shows it).
+ */
+function buildRidePriorityLine(
+  ridePriority: RidePriority,
+  result: PressureResult,
+): string | null {
+  if (ridePriority === 'comfort') {
+    return `🛋️ Приоритет: Комфорт (−7% давления, ~+${result.comfortWattDelta ?? 0} Вт)`
   }
-  if (ridingGoal === 'speed') {
-    return '⚡ Режим: Скорость (+5% давления)'
+  if (ridePriority === 'speed') {
+    return '⚡ Приоритет: Скорость (+7% давления)'
   }
   return null
 }

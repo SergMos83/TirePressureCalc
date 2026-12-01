@@ -6,8 +6,13 @@
  */
 
 /**
- * Cycling discipline the setup is intended for (16 members, grouped by the
+ * Cycling discipline the setup is intended for (17 members, grouped by the
  * Pro-mode selector).
+ *
+ * `'mtb_xc'` is the everyday MTB baseline: it is the discipline Basic mode
+ * offers and the firmest of the four MTB presets. `'mtb_trail'`,
+ * `'mtb_enduro'` and `'mtb_dh'` stay Pro-mode presets that trade pressure for
+ * grip and impact absorption, in that order.
  *
  * Legacy Stage-1 names (`'tt_track'`, `'mtb'`) are no longer union members:
  * `normalizeBikeType()` from `@/core/defaults` migrates them to `'tt'` /
@@ -21,10 +26,11 @@ export type BikeType =
   // Gravel & cyclocross
   | 'gravel'
   | 'cyclocross'
-  // MTB
+  // MTB (XC is the standard baseline, trail/enduro/DH are the softer Pro presets)
   | 'mtb_xc'
   | 'mtb_trail'
   | 'mtb_enduro'
+  | 'mtb_dh'
   // Extreme / trick
   | 'bmx_race'
   | 'bmx_park'
@@ -82,13 +88,17 @@ export type CasingType = 'race' | 'standard' | 'reinforced'
 export type RimMaterial = 'alloy' | 'carbon'
 
 /**
- * Rider priority, three positions.
+ * Ride priority of the Pro-mode toggle, three positions.
  *
- * `'balance'` is the neutral default, `'comfort'` trades ~7 % pressure for grip
- * and vibration damping, `'speed'` adds ~5 % for maximum rolling efficiency on
- * firm surfaces.
+ * `'balance'` (`1.00×`) is the neutral, calibrated baseline and the only value
+ * Basic mode can calculate with; `'comfort'` (`0.93×`, −7 %) trades pressure for
+ * vibration damping and grip on rough terrain; `'speed'` (`1.07×`, +7 %) adds
+ * pressure for lower rolling resistance and sharper cornering, and on dry tarmac
+ * it also drops the carbon-rim comfort discount so a stiff carbon wheel keeps
+ * its full tarmac pressure. The multipliers and the safety clamps live in
+ * `@/core/calculator`.
  */
-export type RidingGoal = 'comfort' | 'balance' | 'speed'
+export type RidePriority = 'comfort' | 'balance' | 'speed'
 
 /**
  * UI complexity of the form: `'basic'` shows one wheel setup, `'pro'` unlocks
@@ -99,8 +109,25 @@ export type CalculatorMode = 'basic' | 'pro'
 /** Which wheel of the bike a control edits. */
 export type WheelPosition = 'front' | 'rear'
 
-/** Wheel diameter designation (ISO/ETRTO colloquial names). */
-export type WheelDiameter = '700c' | '650b' | '32' | '29' | '27.5' | '26' | '24' | '20'
+/**
+ * Wheel diameter designation (ISO/ETRTO colloquial names).
+ *
+ * `'16'` is the small Brompton-style folding wheel (349 mm bead seat), `'20'`
+ * the BMX / cargo / folding balloon wheel (406 mm) and `'32'` the bonus
+ * oversized MTB/gravel wheel (686 mm). The wheel factor in
+ * `@/core/calculator` scales the pressure with the air volume each of them
+ * carries at an equal tire width.
+ */
+export type WheelDiameter =
+  | '700c'
+  | '650b'
+  | '32'
+  | '29'
+  | '27.5'
+  | '26'
+  | '24'
+  | '20'
+  | '16'
 
 /** Unit used to display the calculated pressure. */
 export type PressureUnit = 'bar' | 'psi'
@@ -129,10 +156,11 @@ export interface WheelSpec {
   casingType: CasingType
 }
 
-/** Everything Pro mode owns: goal plus the two ambient temperatures. */
+/** Everything Pro mode owns: ride priority plus the two ambient temperatures. */
 export interface ProSettings {
   isProMode: boolean
-  ridingGoal: RidingGoal
+  /** Comfort / balance / speed toggle — always `'balance'` outside Pro mode. */
+  ridePriority: RidePriority
   /** Ambient °C when the tires are pumped. */
   inflationTempC: number
   /** Expected °C while riding. */
@@ -155,7 +183,11 @@ export interface BikeProfile {
   luggageDistribution?: LuggageDistribution
   /** Optional Pro-mode settings stored with the preset (see `CalculationInput`). */
   isProMode?: boolean
-  ridingGoal?: RidingGoal
+  /**
+   * Ride priority stored with the preset. Presets saved before Step 7.4 stored
+   * it as `ridingGoal`; `@/services/storage` migrates that legacy key.
+   */
+  ridePriority?: RidePriority
   inflationTempC?: number
   ridingTempC?: number
 }
@@ -183,12 +215,17 @@ export interface CalculationInput {
    */
   temperatureC?: number
   /**
-   * Whether the Pro-mode controls are shown. Presentation flag only: every Pro
-   * setting below has a neutral default, so both modes share one physics model.
+   * Whether the Pro-mode controls are shown. Every Pro setting below has a
+   * neutral default, so both modes share one physics model — the flag only
+   * decides whether the Pro overrides may apply.
    */
   isProMode?: boolean
-  /** Speed vs. comfort priority — defaults to `'balance'` (neutral multiplier). */
-  ridingGoal?: RidingGoal
+  /**
+   * Comfort / balance / speed priority — defaults to `'balance'` (neutral
+   * `1.00×` multiplier) and is forced to `'balance'` while `isProMode` is not
+   * `true`, so Basic mode can never calculate with a hidden priority.
+   */
+  ridePriority?: RidePriority
   /** Ambient °C when the tires are pumped — defaults to `20`. */
   inflationTempC?: number
   /** Expected °C while riding — defaults to `20` (no compensation). */
@@ -213,6 +250,14 @@ export interface PressureResult {
   /** Target pressure was clamped to the hookless 5.0 bar limit. */
   frontHooklessLimited?: boolean
   rearHooklessLimited?: boolean
+  /**
+   * Target pressure was clamped to `maximumPressureBar(tireWidthMm)` — the
+   * pressure capacity of a casing that wide (see `@/core/calculator`).
+   */
+  frontMaxWidthCeilingApplied?: boolean
+  rearMaxWidthCeilingApplied?: boolean
+  /** Either wheel had to be clamped to its per-width capacity ceiling. */
+  maxWidthCeilingApplied?: boolean
   /** Inflating and riding temperatures differ enough to matter. */
   hasSignificantTempDiff?: boolean
   /** Gauge pressure to set at the inflation temperature (Charles's Law). */
@@ -221,8 +266,8 @@ export interface PressureResult {
   rearInflationBar?: number
   rearInflationPsi?: number
   /**
-   * Extra watts lost in `'comfort'` mode versus the neutral `'balance'` goal
-   * (`0` for `'balance'` and `'speed'`).
+   * Extra watts lost in the `'comfort'` priority versus the neutral `'balance'`
+   * one (`0` for `'balance'` and `'speed'`).
    */
   comfortWattDelta?: number
 }

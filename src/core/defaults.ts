@@ -5,7 +5,7 @@ import type {
   CalculationInput,
   LuggageDistribution,
   ProSettings,
-  RidingGoal,
+  RidePriority,
   RimMaterial,
   RimType,
   SurfaceType,
@@ -21,7 +21,7 @@ import type {
  *
  * Pure module (see `.clinerules` §3): no React, no DOM, no Telegram SDK. It is
  * also the single source of truth for the Pro-mode dictionaries (rim profile,
- * casing weave density, riding goal) and for the per-bike wheel presets that
+ * casing weave density, ride priority) and for the per-bike wheel presets that
  * keep older Stage-1 callers valid.
  */
 
@@ -32,7 +32,7 @@ export interface BikeTypeOption {
 }
 
 /**
- * All 16 disciplines in display order.
+ * All 17 disciplines in display order.
  *
  * The order matches `BIKE_TYPE_GROUPS`, so the flat list (Basic mode, storage
  * validation, share summary labels) and the grouped Pro selector stay in sync.
@@ -46,6 +46,7 @@ export const BIKE_TYPE_OPTIONS: BikeTypeOption[] = [
   { value: 'mtb_xc', label: 'МТБ Кросс-кантри' },
   { value: 'mtb_trail', label: 'МТБ (Трейл)' },
   { value: 'mtb_enduro', label: 'МТБ Эндуро' },
+  { value: 'mtb_dh', label: 'МТБ Даунхилл' },
   { value: 'bmx_race', label: 'BMX Гонки' },
   { value: 'bmx_park', label: 'BMX Парк / Стрит' },
   { value: 'dirt', label: 'Дёрт / Слоупстайл' },
@@ -77,7 +78,7 @@ export interface BikeTypeGroupDefinition {
 export const BIKE_TYPE_GROUPS: readonly BikeTypeGroupDefinition[] = [
   { label: 'Шоссе и трек', values: ['road', 'tt', 'track'] },
   { label: 'Грэвел и кросс', values: ['gravel', 'cyclocross'] },
-  { label: 'МТБ', values: ['mtb_xc', 'mtb_trail', 'mtb_enduro'] },
+  { label: 'МТБ', values: ['mtb_xc', 'mtb_trail', 'mtb_enduro', 'mtb_dh'] },
   { label: 'Экстрим и трюковые', values: ['bmx_race', 'bmx_park', 'dirt'] },
   { label: 'Прочие', values: ['fat', 'folding', 'city', 'touring', 'cargo'] },
 ]
@@ -85,14 +86,17 @@ export const BIKE_TYPE_GROUPS: readonly BikeTypeGroupDefinition[] = [
 /**
  * Disciplines offered by Basic mode — the five everyday categories.
  *
- * Everything else stays one tap away in Pro mode. Floatation riding is a Basic
- * need, so the fat bike is part of the short list (and `'snow_sand'` is part of
- * the shared `SURFACE_TYPE_OPTIONS`, visible in both modes).
+ * Everything else stays one tap away in Pro mode. The MTB slot is the
+ * cross-country preset (`'mtb_xc'`) — the firm, supportive everyday trail
+ * baseline — while the softer `'mtb_trail'` / `'mtb_enduro'` / `'mtb_dh'`
+ * presets live in Pro mode. Floatation riding is a Basic need, so the fat bike
+ * is part of the short list (and `'snow_sand'` is part of the shared
+ * `SURFACE_TYPE_OPTIONS`, visible in both modes).
  */
 export const BASIC_BIKE_TYPES: readonly BikeType[] = [
   'road',
   'gravel',
-  'mtb_trail',
+  'mtb_xc',
   'fat',
   'city',
 ]
@@ -123,6 +127,7 @@ export const BIKE_TYPE_EMOJI: Record<BikeType, string> = {
   mtb_xc: '🚵‍♂️',
   mtb_trail: '⛰️',
   mtb_enduro: '🛡️',
+  mtb_dh: '🪨',
   bmx_race: '🏁',
   bmx_park: '🛹',
   dirt: '💥',
@@ -285,7 +290,14 @@ export const TUBE_TYPE_OPTIONS: { value: TubeType; label: string }[] = [
   { value: 'tubular', label: 'Шоссейные трубки' },
 ]
 
-/** Select option for a wheel diameter. */
+/**
+ * Select option for a wheel diameter.
+ *
+ * The list is shared by every discipline: the big names first (700c/650b, the
+ * bonus 32"), then the MTB sizes (29"/27.5"/26"), then the small wheels
+ * (24" BMX/cargo, 20" BMX/cargo/folding and the 16" Brompton-style folding
+ * wheel). Which of them makes sense is decided by the discipline preset.
+ */
 export const WHEEL_DIAMETER_OPTIONS: { value: WheelDiameter; label: string }[] = [
   { value: '700c', label: '700c (28")' },
   { value: '650b', label: '650b (27.5")' },
@@ -295,6 +307,7 @@ export const WHEEL_DIAMETER_OPTIONS: { value: WheelDiameter; label: string }[] =
   { value: '26', label: '26"' },
   { value: '24', label: '24" (507 мм)' },
   { value: '20', label: '20" (406 мм)' },
+  { value: '16', label: '16" (349 мм)' },
 ]
 
 /** Toggle option for the tire width unit. */
@@ -325,15 +338,20 @@ export const CASING_TYPE_OPTIONS: { value: CasingType; label: string }[] = [
   { value: 'reinforced', label: 'Усиленный / Антипробойный (27–60 TPI)' },
 ]
 
-/** Riding goal options: comfort, the neutral balance and maximum rolling speed. */
-export const RIDING_GOAL_OPTIONS: { value: RidingGoal; label: string }[] = [
+/**
+ * Ride priority options: comfort, the neutral balance and maximum rolling speed.
+ *
+ * The labels carry the effect of the multiplier so the long-form list explains
+ * itself; the segmented Pro toggle uses `RIDE_PRIORITY_SHORT_OPTIONS`.
+ */
+export const RIDE_PRIORITY_OPTIONS: { value: RidePriority; label: string }[] = [
   { value: 'comfort', label: 'Комфорт (Мягкость и зацеп)' },
   { value: 'balance', label: 'Баланс (Оптимальное давление)' },
   { value: 'speed', label: 'Скорость (Макс. накат)' },
 ]
 
-/** Compact goal labels for the narrow segmented control of the Pro section. */
-export const RIDING_GOAL_SHORT_OPTIONS: { value: RidingGoal; label: string }[] = [
+/** Compact labels of the 3-segment ride priority toggle of the Pro section. */
+export const RIDE_PRIORITY_SHORT_OPTIONS: { value: RidePriority; label: string }[] = [
   { value: 'comfort', label: 'Комфорт' },
   { value: 'balance', label: 'Баланс' },
   { value: 'speed', label: 'Скорость' },
@@ -354,8 +372,8 @@ export const DEFAULT_RIM_MATERIAL: RimMaterial = 'alloy'
 /** Casing class used when nothing else is specified. */
 export const DEFAULT_CASING_TYPE: CasingType = 'standard'
 
-/** Riding goal used by default: the neutral `balance` multiplier. */
-export const DEFAULT_RIDING_GOAL: RidingGoal = 'balance'
+/** Ride priority used by default: the neutral `balance` (`1.00×`) multiplier. */
+export const DEFAULT_RIDE_PRIORITY: RidePriority = 'balance'
 
 /** Pro mode is opt-in; Stage-1 screens keep running on the classic fields. */
 export const DEFAULT_IS_PRO_MODE = false
@@ -401,10 +419,10 @@ export const RIM_INNER_WIDTH_MAX_MM = 105
 /** Rim width stepper increment in mm. */
 export const RIM_INNER_WIDTH_STEP_MM = 1
 
-/** Neutral Pro-mode settings: balance goal, no temperature compensation. */
+/** Neutral Pro-mode settings: balance priority, no temperature compensation. */
 export const DEFAULT_PRO_SETTINGS: ProSettings = {
   isProMode: DEFAULT_IS_PRO_MODE,
-  ridingGoal: DEFAULT_RIDING_GOAL,
+  ridePriority: DEFAULT_RIDE_PRIORITY,
   inflationTempC: DEFAULT_INFLATION_TEMP_C,
   ridingTempC: DEFAULT_RIDING_TEMP_C,
 }
@@ -427,7 +445,9 @@ interface WheelPreset {
  * a very wide 80 mm for fat bikes, so the rim-width correction in
  * `@/core/calculator` starts from a sensible baseline. BMX and cargo bikes keep
  * their 20" wheels; cargo bikes ship with a wide, reinforced tire because they
- * carry up to 150 kg of load.
+ * carry up to 150 kg of load. A folding bike rides 20" wheels with a ~45 mm
+ * balloon (Schwalbe Big Apple / Marathon class) — the 16" Brompton-style wheel
+ * is one step away in `getTireWidthForWheelDiameter()`.
  */
 const WHEEL_PRESETS: Record<BikeType, WheelPreset> = {
   road: { diameter: '700c', tireWidthMm: 28, tubeType: 'tubes', rimInnerWidthMm: 19 },
@@ -438,6 +458,7 @@ const WHEEL_PRESETS: Record<BikeType, WheelPreset> = {
   mtb_xc: { diameter: '29', tireWidthMm: 55, tubeType: 'tubeless', rimInnerWidthMm: 25 },
   mtb_trail: { diameter: '29', tireWidthMm: 60, tubeType: 'tubeless', rimInnerWidthMm: 30 },
   mtb_enduro: { diameter: '29', tireWidthMm: 63, tubeType: 'tubeless', rimInnerWidthMm: 30 },
+  mtb_dh: { diameter: '29', tireWidthMm: 63, tubeType: 'tubeless', rimInnerWidthMm: 30 },
   // 20" race BMX runs a narrow, high-pressure slick; park/street a wide tire.
   bmx_race: {
     diameter: '20',
@@ -449,7 +470,7 @@ const WHEEL_PRESETS: Record<BikeType, WheelPreset> = {
   bmx_park: { diameter: '20', tireWidthMm: 60, tubeType: 'tubes', rimInnerWidthMm: 22 },
   dirt: { diameter: '26', tireWidthMm: 57, tubeType: 'tubes', rimInnerWidthMm: 25 },
   fat: { diameter: '26', tireWidthMm: 100, tubeType: 'tubeless', rimInnerWidthMm: 80 },
-  folding: { diameter: '20', tireWidthMm: 40, tubeType: 'tubes', rimInnerWidthMm: 19 },
+  folding: { diameter: '20', tireWidthMm: 45, tubeType: 'tubes', rimInnerWidthMm: 19 },
   city: { diameter: '700c', tireWidthMm: 40, tubeType: 'tubes', rimInnerWidthMm: 19 },
   touring: { diameter: '700c', tireWidthMm: 42, tubeType: 'tubes', rimInnerWidthMm: 21 },
   // Cargo bikes: 20" wheels, wide tire, narrow-but-sturdy rim, reinforced casing.
@@ -481,6 +502,31 @@ export function getDefaultWheelSpec(bikeType: BikeType): WheelSpec {
     rimMaterial: DEFAULT_RIM_MATERIAL,
     casingType: preset.casingType ?? DEFAULT_CASING_TYPE,
   }
+}
+
+/**
+ * Tire width implied by a wheel size change, or `null` when the wheel size does
+ * not imply a different casing.
+ *
+ * Only a folding bike resizes its tire: a 16" Brompton-style wheel takes ~35 mm
+ * where the 20" balloon runs ~45 mm, because the frame clearance is tiny. Every
+ * other discipline keeps the width the rider entered, so 29" → 27.5" on a MTB
+ * never rewrites the casing.
+ */
+export function getTireWidthForWheelDiameter(
+  bikeType: BikeType,
+  diameter: WheelDiameter,
+): number | null {
+  if (bikeType !== 'folding') {
+    return null
+  }
+  return FOLDING_TIRE_WIDTH_BY_DIAMETER[diameter] ?? null
+}
+
+/** The two folding wheel sizes and the balloon each of them accepts. */
+const FOLDING_TIRE_WIDTH_BY_DIAMETER: Partial<Record<WheelDiameter, number>> = {
+  '16': 35,
+  '20': 45,
 }
 
 /** Standard road preset shown on first launch. */

@@ -2,11 +2,11 @@ import {
   CASING_TYPE_OPTIONS,
   DEFAULT_INFLATION_TEMP_C,
   DEFAULT_INPUT,
-  DEFAULT_RIDING_GOAL,
+  DEFAULT_RIDE_PRIORITY,
   DEFAULT_RIDING_TEMP_C,
   DEFAULT_TIRE_WIDTH_UNIT,
   DEFAULT_USER_STORAGE,
-  RIDING_GOAL_OPTIONS,
+  RIDE_PRIORITY_OPTIONS,
   RIM_MATERIAL_OPTIONS,
   RIM_TYPE_OPTIONS,
   SURFACE_TYPE_OPTIONS,
@@ -63,7 +63,7 @@ const TIRE_WIDTH_UNITS: readonly TireWidthUnit[] = TIRE_WIDTH_UNIT_OPTIONS.map(
 const RIM_TYPES = RIM_TYPE_OPTIONS.map((option) => option.value)
 const RIM_MATERIALS = RIM_MATERIAL_OPTIONS.map((option) => option.value)
 const CASING_TYPES = CASING_TYPE_OPTIONS.map((option) => option.value)
-const RIDING_GOALS = RIDING_GOAL_OPTIONS.map((option) => option.value)
+const RIDE_PRIORITIES = RIDE_PRIORITY_OPTIONS.map((option) => option.value)
 
 /**
  * Loads the persisted profile, falling back to defaults on any problem.
@@ -269,9 +269,13 @@ function parseBikeProfile(value: unknown, fallbackRiderWeightKg: number): BikePr
 
   // Pro-mode settings were added later, so they are optional and always migrated.
   const isProMode = value.isProMode === true
-  const ridingGoal = isOneOf(RIDING_GOALS, value.ridingGoal)
-    ? value.ridingGoal
-    : DEFAULT_RIDING_GOAL
+  // Step 7.4 renamed the stored `ridingGoal` key to `ridePriority`; the legacy
+  // value is still read, so presets saved by earlier releases keep their toggle.
+  const ridePriority = isOneOf(RIDE_PRIORITIES, value.ridePriority)
+    ? value.ridePriority
+    : isOneOf(RIDE_PRIORITIES, value.ridingGoal)
+      ? value.ridingGoal
+      : DEFAULT_RIDE_PRIORITY
   const inflationTempC = isTemperatureC(value.inflationTempC)
     ? value.inflationTempC
     : DEFAULT_INFLATION_TEMP_C
@@ -289,7 +293,7 @@ function parseBikeProfile(value: unknown, fallbackRiderWeightKg: number): BikePr
     surface,
     luggageDistribution,
     isProMode,
-    ridingGoal,
+    ridePriority,
     inflationTempC,
     ridingTempC,
   }

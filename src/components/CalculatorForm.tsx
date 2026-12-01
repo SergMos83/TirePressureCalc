@@ -9,7 +9,7 @@ import {
   MIN_BIKE_WEIGHT_KG,
   MIN_LUGGAGE_WEIGHT_KG,
   MIN_RIDER_WEIGHT_KG,
-  RIDING_GOAL_SHORT_OPTIONS,
+  RIDE_PRIORITY_SHORT_OPTIONS,
   RIM_INNER_WIDTH_MAX_MM,
   RIM_INNER_WIDTH_MIN_MM,
   RIM_INNER_WIDTH_STEP_MM,
@@ -30,6 +30,7 @@ import {
 import {
   applyBikeType,
   applyModeSwitch,
+  applyWheelDiameter,
   resolveProSettings,
   syncRearWheelToFront,
 } from '@/core/inputState'
@@ -48,8 +49,9 @@ import type {
   BikeType,
   CalculationInput,
   CalculatorMode,
-  RidingGoal,
+  RidePriority,
   TireWidthUnit,
+  WheelDiameter,
   WheelPosition,
   WheelSpec,
 } from '@/types/calculator'
@@ -59,11 +61,12 @@ import type {
  *
  * Two modes share one form: **Базовый** edits a single wheel setup (every tire
  * edit is mirrored into `frontWheel` and `rearWheel`) and offers the five core
- * disciplines, while **Pro** adds the three-position riding goal, the ambient
- * temperatures and an independent card per wheel (width, setup, rim width,
- * profile, material, casing) with all 15 disciplines grouped into
- * `<optgroup>` categories. The mode is a presentation flag only; all math stays
- * in `@/core/calculator`.
+ * disciplines, while **Pro** adds the three-position ride priority toggle
+ * (Комфорт / Баланс / Скорость), the ambient temperatures and an independent card
+ * per wheel (width, setup, rim width, profile, material, casing) with all 17
+ * disciplines grouped into `<optgroup>` categories. The mode is a presentation
+ * flag only: leaving Pro resets the priority to `balance` (see
+ * `applyModeSwitch`), and all math stays in `@/core/calculator`.
  *
  * The form is controlled: every edit is reported through `onChange` as a new
  * immutable `CalculationInput`. The only local state is the raw text of number
@@ -238,12 +241,25 @@ export default function CalculatorForm({
     onChange(applyBikeType(value, nextBikeType))
   }
 
-  const handleRidingGoalChange = (ridingGoal: RidingGoal) => {
-    if (ridingGoal === proSettings.ridingGoal) {
+  const handleRidePriorityChange = (ridePriority: RidePriority) => {
+    if (ridePriority === proSettings.ridePriority) {
       return
     }
     triggerHapticSelection()
-    onChange({ ...value, ridingGoal })
+    onChange({ ...value, ridePriority })
+  }
+
+  /**
+   * Wheel size change: both wheels follow (Basic mode edits one setup anyway),
+   * and a folding bike also receives the casing that fits its new wheel size —
+   * 16" takes ~35 mm, 20" the ~45 mm balloon.
+   */
+  const handleWheelDiameterChange = (diameter: WheelDiameter) => {
+    if (frontWheel.diameter === diameter && rearWheel.diameter === diameter) {
+      return
+    }
+    triggerHapticSelection()
+    onChange(applyWheelDiameter(value, diameter))
   }
 
   const handleCopyFrontToRear = () => {
@@ -332,7 +348,7 @@ export default function CalculatorForm({
         <SelectField
           id="wheel-diameter"
           label="Диаметр колеса"
-          onChange={(diameter) => updateBothWheels({ diameter })}
+          onChange={handleWheelDiameterChange}
           options={WHEEL_DIAMETER_OPTIONS}
           value={frontWheel.diameter}
         />
@@ -359,13 +375,17 @@ export default function CalculatorForm({
           <p className={GROUP_TITLE_CLASS}>Pro-настройки</p>
 
           <div className={FIELD_CLASS}>
-            <p className={LABEL_CLASS}>Цель катания</p>
+            <p className={LABEL_CLASS}>Приоритет катания</p>
             <SegmentedField
-              ariaLabel="Цель катания"
-              onChange={handleRidingGoalChange}
-              options={RIDING_GOAL_SHORT_OPTIONS}
-              value={proSettings.ridingGoal}
+              ariaLabel="Приоритет катания"
+              onChange={handleRidePriorityChange}
+              options={RIDE_PRIORITY_SHORT_OPTIONS}
+              value={proSettings.ridePriority}
             />
+            <p className="text-xs text-app-muted">
+              Комфорт −7% давления (мягче и цепче) · Баланс — базовый расчёт · Скорость +7% (жёстче и
+              быстрее катит)
+            </p>
           </div>
 
           <div className="grid grid-cols-2 gap-2">

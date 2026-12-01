@@ -1,13 +1,17 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
+import StarsSupportCard from '@/components/StarsSupportCard'
+import { effectiveMaximumPressureBar } from '@/core/calculator'
 import { resolveProSettings } from '@/core/inputState'
-import { formatCalculationSummary } from '@/core/shareSummary'
+import { CALCULATION_SIGNATURE, formatCalculationSummary } from '@/core/shareSummary'
 import { copyTextToClipboard, triggerHapticNotification } from '@/telegram/webApp'
 import type { CalculationInput, PressureResult, PressureUnit } from '@/types/calculator'
 
 /**
  * Result panel: front and rear pressure, the BAR ⇄ PSI toggle, the contextual
- * Pro-mode callouts (temperature compensation, the three-position riding goal,
- * ETRTO hookless limit) and the "Скопировать расчёт" share button.
+ * Pro-mode callouts (temperature compensation, the ride priority, ETRTO hookless
+ * limit, per-width pressure ceiling), the "Скопировать расчёт" share button and
+ * the `"расчитано в боте"` signature, followed by the Telegram Stars support
+ * block (`@/components/StarsSupportCard`).
  *
  * Presentational only — no calculation, no persistence: every number and flag
  * comes from `@/core/calculator` through `result`, and the shared text from
@@ -97,7 +101,8 @@ export default function ResultDisplay({ result, unit, input, onToggleUnit }: Res
   const secondaryUnit: PressureUnit = unit === 'bar' ? 'psi' : 'bar'
   const proSettings = resolveProSettings(input)
   const hooklessLimited = result.frontHooklessLimited === true || result.rearHooklessLimited === true
-  const showComfortNote = proSettings.isProMode && proSettings.ridingGoal === 'comfort'
+  const widthCeilingLimited = result.maxWidthCeilingApplied === true
+  const showComfortNote = proSettings.isProMode && proSettings.ridePriority === 'comfort'
   const summary = formatCalculationSummary(input, result)
   const copyState: CopyState =
     copyFeedback !== null && copyFeedback.result === result ? copyFeedback.status : 'idle'
@@ -135,6 +140,11 @@ export default function ResultDisplay({ result, unit, input, onToggleUnit }: Res
           Для ободов Hookless максимальное давление ограничено 5.0 bar (72.5 psi).
         </Callout>
       )}
+      {widthCeilingLimited && (
+        <Callout title="Сработал предел давления для этой ширины покрышки" tone="warning">
+          {buildWidthCeilingHint(result, input)}
+        </Callout>
+      )}
       {result.hasSignificantTempDiff === true && (
         <Callout title="Поправка на температуру" tone="info">
           {buildTemperatureHint(result, unit, proSettings.inflationTempC, proSettings.ridingTempC)}
@@ -153,6 +163,8 @@ export default function ResultDisplay({ result, unit, input, onToggleUnit }: Res
       >
         <span aria-live="polite">{COPY_BUTTON_LABELS[copyState]}</span>
       </button>
+      <p className="text-center text-xs text-app-muted">{CALCULATION_SIGNATURE}</p>
+      <StarsSupportCard />
     </section>
   )
 }
@@ -203,6 +215,29 @@ function buildTemperatureHint(
   return (
     `Накачать в помещении (${formatTemperatureC(inflationTempC)} °C)${pressureText} ` +
     `(на улице при ${formatTemperatureC(ridingTempC)} °C давление ${verb} до целевого).`
+  )
+}
+
+/**
+ * Explains the casing clamp: the tightest capacity of the clamped wheels is the
+ * number the rider has to respect (see `effectiveMaximumPressureBar`).
+ */
+function buildWidthCeilingHint(result: PressureResult, input: CalculationInput): string {
+  const ceilings: number[] = []
+  if (result.frontMaxWidthCeilingApplied === true) {
+    ceilings.push(effectiveMaximumPressureBar(input.bike.bikeType, input.bike.frontWheel))
+  }
+  if (result.rearMaxWidthCeilingApplied === true) {
+    ceilings.push(effectiveMaximumPressureBar(input.bike.bikeType, input.bike.rearWheel))
+  }
+
+  if (ceilings.length === 0) {
+    return 'Давление снижено до безопасного предела для этой ширины покрышки.'
+  }
+
+  return (
+    `Для этой ширины покрышки максимум ${Math.min(...ceilings).toFixed(1)} bar` +
+    ' — давление снижено до безопасного предела.'
   )
 }
 
