@@ -452,6 +452,15 @@ export const DEFAULT_CASING_TYPE: CasingType = 'standard'
 /** Ride priority used by default: the neutral `balance` (`1.00×`) multiplier. */
 export const DEFAULT_RIDE_PRIORITY: RidePriority = 'balance'
 
+/**
+ * Rim-width ballooning is estimated by default: the entered width is the
+ * nominal casing width, which a wider rim expands and a narrower one pinches
+ * (see `@/core/calculator`). A rider who measured the mounted casing with a
+ * caliper switches the Pro-mode toggle off instead, and the calculation then
+ * uses that width directly.
+ */
+export const DEFAULT_ESTIMATE_RIM_INFLATION = true
+
 /** Pro mode is opt-in; Stage-1 screens keep running on the classic fields. */
 export const DEFAULT_IS_PRO_MODE = false
 
@@ -502,6 +511,7 @@ export const DEFAULT_PRO_SETTINGS: ProSettings = {
   ridePriority: DEFAULT_RIDE_PRIORITY,
   inflationTempC: DEFAULT_INFLATION_TEMP_C,
   ridingTempC: DEFAULT_RIDING_TEMP_C,
+  estimateRimInflation: DEFAULT_ESTIMATE_RIM_INFLATION,
 }
 
 /** Tire/rim numbers of a discipline preset (rim profile and material are fixed). */

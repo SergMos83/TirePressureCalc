@@ -168,7 +168,7 @@ export interface WheelSpec {
   casingType: CasingType
 }
 
-/** Everything Pro mode owns: ride priority plus the two ambient temperatures. */
+/** Everything Pro mode owns: ride priority, temperatures and the rim estimate. */
 export interface ProSettings {
   isProMode: boolean
   /** Comfort / balance / speed toggle — always `'balance'` outside Pro mode. */
@@ -177,6 +177,12 @@ export interface ProSettings {
   inflationTempC: number
   /** Expected °C while riding. */
   ridingTempC: number
+  /**
+   * Whether the rim widens the casing (`true`, default) or the entered width is
+   * the caliper-measured width of the mounted tire (`false`). Always `true`
+   * outside Pro mode, because the toggle only exists there.
+   */
+  estimateRimInflation: boolean
 }
 
 /** A complete, persistable bike setup together with its ride context. */
@@ -208,6 +214,12 @@ export interface BikeProfile {
    * `resolveMtbSuspension()` in `@/core/defaults`.
    */
   mtbSuspension?: MtbSuspension
+  /**
+   * Rim-inflation toggle (`true` by default). A preset saved before the toggle
+   * existed loads with `true`, see `resolveProSettings()` in
+   * `@/core/inputState`.
+   */
+  estimateRimInflation?: boolean
 }
 
 /** Calculation-relevant subset of a preset (no identity, no ride context). */
@@ -257,6 +269,13 @@ export interface CalculationInput {
   inflationTempC?: number
   /** Expected °C while riding — defaults to `20` (no compensation). */
   ridingTempC?: number
+  /**
+   * Whether the rim width widens the casing (`true`, default) or the entered
+   * tire width is the caliper-measured width of the mounted tire (`false`):
+   * with `false` the engine skips the rim-ballooning correction and uses
+   * `W_eff = W_nom` directly, whatever the rim width.
+   */
+  estimateRimInflation?: boolean
 }
 
 /** Pressure of one wheel in both units. */
@@ -297,6 +316,13 @@ export interface PressureResult {
    * one (`0` for `'balance'` and `'speed'`).
    */
   comfortWattDelta?: number
+  /**
+   * Effective air-chamber width of each wheel after the rim correction, in mm
+   * and rounded to `0.1` mm. It equals the nominal width when
+   * `estimateRimInflation` is `false` (caliper-measured mode).
+   */
+  effectiveFrontWidthMm?: number
+  effectiveRearWidthMm?: number
 }
 
 /** Shape persisted in Telegram CloudStorage. */

@@ -65,7 +65,8 @@ import type {
  * Two modes share one form: **Базовый** edits a single wheel setup (every tire
  * edit is mirrored into `frontWheel` and `rearWheel`) and offers the five core
  * disciplines, while **Pro** adds the three-position ride priority toggle
- * (Комфорт / Баланс / Скорость), the ambient temperatures, the MTB frame-type
+ * (Комфорт / Баланс / Скорость), the ambient temperatures, the rim-inflation
+ * toggle («Учитывать раздутие от обода», on by default), the MTB frame-type
  * toggle (`Хардтейл` / `Двухподвес`, shown for the four MTB disciplines only) and
  * an independent card
  * per wheel (width, setup, rim width, profile, material, casing) with all 17
@@ -266,6 +267,19 @@ export default function CalculatorForm({
   }
 
   /**
+   * Rim-inflation toggle: on (`true`, default) the rim widens / pinches the
+   * casing, off means the entered width is the caliper-measured width and the
+   * engine uses it directly (`W_eff = W_nom`).
+   */
+  const handleEstimateRimInflationChange = (estimateRimInflation: boolean) => {
+    if (estimateRimInflation === proSettings.estimateRimInflation) {
+      return
+    }
+    triggerHapticSelection()
+    onChange({ ...value, estimateRimInflation })
+  }
+
+  /**
    * Wheel size change: both wheels follow (Basic mode edits one setup anyway),
    * and a folding bike also receives the casing that fits its new wheel size —
    * 16" takes ~35 mm, 20" the ~45 mm balloon.
@@ -443,6 +457,28 @@ export default function CalculatorForm({
               step={TEMPERATURE_STEP_C}
               value={proSettings.ridingTempC}
             />
+          </div>
+
+          {/* Global Pro flag: on = the rim balloons the casing, off = caliper width. */}
+          <div className={FIELD_CLASS}>
+            <label
+              className="flex items-center gap-2 text-sm text-app-text"
+              htmlFor="estimate-rim-inflation"
+            >
+              <input
+                checked={proSettings.estimateRimInflation}
+                className="size-4 shrink-0 accent-app-accent"
+                id="estimate-rim-inflation"
+                onChange={(event) => handleEstimateRimInflationChange(event.target.checked)}
+                type="checkbox"
+              />
+              <span>Учитывать раздутие от обода</span>
+            </label>
+            <p className="text-xs text-app-muted">
+              {proSettings.estimateRimInflation
+                ? 'Ширина на ободе = номинал + поправка на внутр. ширину обода'
+                : 'Используется фактический замер ширины — поправка на обод отключена'}
+            </p>
           </div>
 
           <WheelCard

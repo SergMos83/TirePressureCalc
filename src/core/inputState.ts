@@ -1,4 +1,5 @@
 import {
+  DEFAULT_ESTIMATE_RIM_INFLATION,
   DEFAULT_PRO_SETTINGS,
   TEMPERATURE_INPUT_MAX_C,
   TEMPERATURE_INPUT_MIN_C,
@@ -62,6 +63,8 @@ export function applyModeSwitch(input: CalculationInput, isProMode: boolean): Ca
     ridePriority: DEFAULT_PRO_SETTINGS.ridePriority,
     inflationTempC: DEFAULT_PRO_SETTINGS.inflationTempC,
     ridingTempC: DEFAULT_PRO_SETTINGS.ridingTempC,
+    // The rim-inflation toggle is a Pro control too (see `resolveProSettings`).
+    estimateRimInflation: DEFAULT_ESTIMATE_RIM_INFLATION,
     // The frame type is a Pro control too, so Basic mode falls back to the
     // discipline default instead of calculating with a hidden choice.
     mtbSuspension: getDefaultMtbSuspension(input.bike.bikeType) ?? undefined,
@@ -154,7 +157,9 @@ export function applyWheelDiameter(
  *
  * The ride priority is normalized too: presets stored before it existed (or
  * carrying an unknown value) fall back to `'balance'`, and Basic mode is always
- * `'balance'` no matter what the source says.
+ * `'balance'` no matter what the source says. The rim-inflation toggle follows
+ * the same rule: only an explicit `false` from a Pro-mode source disables the
+ * ballooning estimate, Basic mode always estimates it.
  */
 export function resolveProSettings(source: Partial<ProSettings>): ProSettings {
   const isProMode = source.isProMode === true
@@ -168,6 +173,9 @@ export function resolveProSettings(source: Partial<ProSettings>): ProSettings {
       DEFAULT_PRO_SETTINGS.inflationTempC,
     ),
     ridingTempC: resolveTemperatureC(source.ridingTempC, DEFAULT_PRO_SETTINGS.ridingTempC),
+    estimateRimInflation: isProMode
+      ? source.estimateRimInflation !== false
+      : DEFAULT_ESTIMATE_RIM_INFLATION,
   }
 }
 
@@ -191,8 +199,9 @@ function resolveTemperatureC(temperatureC: number | undefined, fallbackC: number
  * can nudge the user to press "Обновить".
  *
  * Compares exactly the parameters a preset stores (discipline, weights, surface,
- * luggage distribution, MTB frame type, mode, ride priority, temperatures and both
- * wheel specs). Optional fields are resolved first, so a preset saved before those
+ * luggage distribution, MTB frame type, mode, ride priority, the rim-inflation
+ * toggle, temperatures and both wheel specs). Optional fields are resolved
+ * first, so a preset saved before those
  * fields existed is compared against the neutral defaults instead of looking
  * "modified".
  *
@@ -221,6 +230,7 @@ export function hasUnsavedPresetChanges(
     !isSameValue(input.bike.bikeWeightKg, activeBike.bikeWeightKg) ||
     inputPro.isProMode !== presetPro.isProMode ||
     inputPro.ridePriority !== presetPro.ridePriority ||
+    inputPro.estimateRimInflation !== presetPro.estimateRimInflation ||
     !isSameValue(inputPro.inflationTempC, presetPro.inflationTempC) ||
     !isSameValue(inputPro.ridingTempC, presetPro.ridingTempC) ||
     !isSameWheel(input.bike.frontWheel, activeBike.frontWheel) ||

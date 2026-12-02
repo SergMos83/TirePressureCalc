@@ -51,7 +51,10 @@ import type {
  *      over linearly to the 80 mm rim of a 114 mm floatation tire. A wider rim
  *      therefore adds air volume (softer), a narrower one pinches the casing
  *      (firmer), and the correction is clamped to ±25 % of the nominal width so
- *      no extreme rim combination can invert or explode
+ *      no extreme rim combination can invert or explode. The Pro-mode toggle
+ *      `estimateRimInflation: false` (caliper-measured width) skips the term
+ *      entirely and uses `W_eff = W_nom`; the resulting width of each wheel is
+ *      returned as `effectiveFrontWidthMm` / `effectiveRearWidthMm`
  *   3. `P = K × L^0.68 / W_eff^1.0 × (622 / BSD)^0.35 × f_chassis` — the base
  *      contact-patch law: the wheel load L (kg) and the air-chamber width W_eff
  *      (mm) of the torus set the target, the load exponent below one reflects
@@ -532,6 +535,12 @@ interface WheelContext {
   readonly bikeType: BikeType
   readonly surface: SurfaceType
   readonly ridePriority: RidePriority
+  /**
+   * Whether the rim-width correction applies. `false` is the caliper-measured
+   * mode: the entered tire width already is the width of the mounted casing, so
+   * `W_eff = W_nom` and the rim width no longer changes the air volume.
+   */
+  readonly estimateRimInflation: boolean
 }
 
 /** One wheel after the physics, still unrounded. */
@@ -540,6 +549,8 @@ interface WheelModel {
   readonly targetBar: number
   /** Upper bound that applied here — the lowest of engine, hookless and width. */
   readonly maxBar: number
+  /** Effective air-chamber width the pressure was calculated from, in mm. */
+  readonly effectiveWidthMm: number
   /** The target had to be clamped to the hookless limit. */
   readonly hooklessLimited: boolean
   /** The target had to be clamped to the pressure capacity of its width. */
@@ -563,7 +574,8 @@ export function barToPsi(bar: number): number {
  *
  * @param input Rider weight, bike setup, riding surface and optional extras.
  * @returns Pressure for both wheels in bar and psi, plus the Pro-mode
- *   diagnostics (hookless clamp flags, inflation pressure, comfort watts).
+ *   diagnostics (hookless clamp flags, inflation pressure, comfort watts, the
+ *   effective inflated width of each wheel).
  */
 export function calculateTirePressure(input: CalculationInput): PressureResult {
   const bikeType = input.bike.bikeType
@@ -574,6 +586,7 @@ export function calculateTirePressure(input: CalculationInput): PressureResult {
     bikeType,
     surface: input.surface,
     ridePriority,
+    estimateRimInflation: resolveEstimateRimInflation(input),
   }
 
   const front = calculateWheelModel(input.bike.frontWheel, axleLoads.frontKg, context)
@@ -601,6 +614,8 @@ export function calculateTirePressure(input: CalculationInput): PressureResult {
     rearInflationBar: rearInflation.bar,
     rearInflationPsi: rearInflation.psi,
     comfortWattDelta: calculateComfortWattDelta(ridePriority, totalWeightKg),
+    effectiveFrontWidthMm: roundWidthMm(front.effectiveWidthMm),
+    effectiveRearWidthMm: roundWidthMm(rear.effectiveWidthMm),
   }
 }
 
@@ -683,7 +698,7 @@ function calculateWheelModel(
   context: WheelContext,
 ): WheelModel {
   const nominalWidthMm = Math.max(MIN_TIRE_WIDTH_MM, toFiniteNumber(spec.tireWidthMm))
-  const effectiveWidthMm = calculateEffectiveWidthMm(spec)
+  const effectiveWidthMm = calculateEffectiveWidthMm(spec, context.estimateRimInflation)
   const isHookless = spec.rimType === 'hookless'
   const profile = resolveDisciplineProfile(context.bikeType)
 
@@ -710,6 +725,7 @@ function calculateWheelModel(
   return {
     targetBar: clamp(finiteBar, minBar, maxBar),
     maxBar,
+    effectiveWidthMm,
     hooklessLimited: isHookless && finiteBar > HOOKLESS_MAX_PRESSURE_BAR,
     // Only blame the casing capacity when it is the limit that actually binds: a
     // hookless bead that is stricter than the casing keeps its own flag.
@@ -950,11 +966,20 @@ function tubeTypeCoefficient(tubeType: TubeType, effectiveWidthMm: number): numb
  * combination cannot invert or explode the pressure, and a wheel without a
  * stored rim width keeps its nominal width (legacy wheels keep calculating).
  *
- * @example calculateEffectiveWidthMm(28, 21) // 28.84
- * @example calculateEffectiveWidthMm(114, 80) // 114
+ * `estimateRimInflation: false` is the caliper-measured mode: the rider entered
+ * the width of the casing as it actually sits on the rim, so the rim term is
+ * skipped entirely and `W_eff = W_nom` whatever the rim width.
+ *
+ * @example calculateEffectiveWidthMm(spec(28, 21), true) // 28.84
+ * @example calculateEffectiveWidthMm(spec(114, 80), true) // 114
+ * @example calculateEffectiveWidthMm(spec(43, 30), false) // 43
  */
-function calculateEffectiveWidthMm(spec: WheelSpec): number {
+function calculateEffectiveWidthMm(spec: WheelSpec, estimateRimInflation: boolean): number {
   const tireWidthMm = Math.max(MIN_TIRE_WIDTH_MM, toFiniteNumber(spec.tireWidthMm))
+  if (!estimateRimInflation) {
+    return tireWidthMm
+  }
+
   const rimInnerWidthMm = toFiniteNumber(spec.rimInnerWidthMm)
   if (rimInnerWidthMm <= 0) {
     return tireWidthMm
@@ -1021,6 +1046,17 @@ function resolveRidePriority(input: CalculationInput): RidePriority {
 }
 
 /**
+ * Whether the rim-induced ballooning applies (default `true`).
+ *
+ * Only an explicit `false` switches the engine to the caliper-measured mode
+ * (`W_eff = W_nom`). A missing value and every legacy caller keep the estimate,
+ * so old presets and the shared physics model stay unchanged.
+ */
+function resolveEstimateRimInflation(input: CalculationInput): boolean {
+  return input.estimateRimInflation !== false
+}
+
+/**
  * Rim-stiffness multiplier of a wheel.
  *
  * A carbon rim is radially stiffer, so the casing can run ~3.5 % softer. That
@@ -1057,6 +1093,11 @@ function toWheelPressure(wheel: WheelModel): WheelPressure {
 function roundBar(value: number): number {
   const factor = Math.abs(value) < 1 ? 100 : 10
   return Math.round(value * factor) / factor
+}
+
+/** Effective widths are reported to `0.1` mm, matching the caption in the UI. */
+function roundWidthMm(widthMm: number): number {
+  return Math.round(widthMm * 10) / 10
 }
 
 function clamp(value: number, min: number, max: number): number {

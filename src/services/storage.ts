@@ -1,5 +1,6 @@
 import {
   CASING_TYPE_OPTIONS,
+  DEFAULT_ESTIMATE_RIM_INFLATION,
   DEFAULT_INFLATION_TEMP_C,
   DEFAULT_INPUT,
   DEFAULT_RIDE_PRIORITY,
@@ -288,6 +289,12 @@ function parseBikeProfile(value: unknown, fallbackRiderWeightKg: number): BikePr
   const mtbSuspension =
     resolveMtbSuspension(bikeType, normalizeMtbSuspension(value.mtbSuspension) ?? undefined) ??
     undefined
+  // Added with the rim-inflation toggle: anything but a stored boolean keeps the
+  // default (`true`), so presets saved by earlier releases keep calculating.
+  const estimateRimInflation =
+    typeof value.estimateRimInflation === 'boolean'
+      ? value.estimateRimInflation
+      : DEFAULT_ESTIMATE_RIM_INFLATION
 
   return {
     id,
@@ -305,6 +312,7 @@ function parseBikeProfile(value: unknown, fallbackRiderWeightKg: number): BikePr
     inflationTempC,
     ridingTempC,
     mtbSuspension,
+    estimateRimInflation,
   }
 }
 

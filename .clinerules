@@ -27,7 +27,7 @@ These rules are MANDATORY for every future task in this repository.
 ## 4. CLI Commands (Windows)
 - PowerShell blocks `npm.ps1` on this machine: **always call `npm.cmd`** (e.g. `npm.cmd run build`, `npm.cmd run dev`, `npm.cmd run lint`) instead of `npm`.
 - Do NOT run `npm install` — dependencies are already declared in `package.json`; ask before touching dependencies.
-- If `npm.cmd` is "not recognized" in the agent terminal, `node` is missing from `PATH`; prepend the portable Node folder (`C:\Users\Sergio\AppData\Local\nodejs-portable`) to `PATH` for that single command.
+- If `npm.cmd` is "not recognized" in the agent terminal, `node` is missing from `PATH`; prepend the portable Node folder to `PATH` for that single command. Two workstations are in use, so check both portable folders — `C:\Users\sergm\AppData\Local\nodejs-portable` and `C:\Users\Sergio\AppData\Local\nodejs-portable` — and prepend whichever one exists on the current machine.
 - The agent shell mangles double quotes — pass Windows paths unquoted (use only quote-free paths inside this repo).
 
 ## 5. Workflow

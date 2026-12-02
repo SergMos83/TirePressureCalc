@@ -28,3 +28,9 @@
 - Files: созданы `docs/AGENT_LOG_v1.md`, `src/core/__tests__/mtbSuspension.test.ts`; изменены `src/types/calculator.ts`, `src/core/defaults.ts`, `src/core/calculator.ts`, `src/core/referenceDataset.ts`, `src/core/shareSummary.ts`, `src/core/inputState.ts`, `src/services/storage.ts`, `src/components/CalculatorForm.tsx`, `src/App.tsx`, `src/core/__tests__/calculator.test.ts`, `AGENT_LOG.md`, `.clinerules`.
 - Summary: добавлен `mtbSuspension` с дефолтами по дисциплине (XC — хардтейл, trail/enduro/DH — двухподвес), поправка физики (+6% нагрузки на заднее колесо, +0.015 к frontWeightRatio), сегмент «Тип рамы МТБ» в Pro-режиме, миграция в storage `user_data_v1` и строка `🔧 Рама:` в share-сводке; `mtb_xc` пере-калиброван 0.92 → 0.90 (MAE остаётся 0.023 bar, 12/12 в допуске). Лог v1.0 вынесен в `docs/`, `.clinerules` §5 ограничивает запись 4 строками.
 - Build: ok (62/62 тестов, lint 0 ошибок, `vite build` 39 модулей)
+
+## 2026-12-02 — v2.0 Step 4: Rim Inflation Toggle & Multi-Machine Node Path
+- Files: создан `src/core/__tests__/rimInflation.test.ts`; изменены `src/types/calculator.ts`, `src/core/defaults.ts`, `src/core/calculator.ts`, `src/core/inputState.ts`, `src/services/storage.ts`, `src/components/CalculatorForm.tsx`, `src/components/ResultDisplay.tsx`, `.clinerules`, `AGENT_LOG.md`.
+- Summary: `estimateRimInflation` (по умолчанию `true`) в типах, state, `user_data_v1` и движке — при `false` считается `W_eff = W_nom`; в `CalculationResult` добавлены `effectiveFrontWidthMm`/`effectiveRearWidthMm`, в Pro-режиме чекбокс «Учитывать раздутие от обода» и подпись фактической ширины; `.clinerules` §4 ищет портативный Node в обеих папках.
+- Build: ok (69/69 тестов, lint 0 ошибок, `vite build` ok)
+

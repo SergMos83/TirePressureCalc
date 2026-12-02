@@ -9,7 +9,8 @@ import type { CalculationInput, PressureResult, PressureUnit } from '@/types/cal
 /**
  * Result panel: front and rear pressure, the BAR ⇄ PSI toggle, the contextual
  * Pro-mode callouts (temperature compensation, the ride priority, ETRTO hookless
- * limit, per-width pressure ceiling), the "Скопировать для чата" share button and
+ * limit, per-width pressure ceiling), the effective inflated width of the two
+ * wheels, the "Скопировать для чата" share button and
  * the `"Посчитано в @BikeTPCbot"` signature, followed by the Telegram Stars
  * support block (`@/components/StarsSupportCard`).
  *
@@ -128,6 +129,17 @@ export default function ResultDisplay({ result, unit, input, onToggleUnit }: Res
         <WheelPressure bar={result.front.bar} psi={result.front.psi} title="Переднее колесо" unit={unit} />
         <WheelPressure bar={result.rear.bar} psi={result.rear.psi} title="Заднее колесо" unit={unit} />
       </div>
+      {/* Pro mode: the effective (inflated) width the engine used, or the note
+          that the entered width is a caliper measurement. */}
+      {proSettings.isProMode &&
+        result.effectiveFrontWidthMm !== undefined &&
+        result.effectiveRearWidthMm !== undefined && (
+          <p className="text-xs text-app-muted">
+            {proSettings.estimateRimInflation
+              ? `Факт. ширина на ободе: ${formatWidthMm(result.effectiveFrontWidthMm)} / ${formatWidthMm(result.effectiveRearWidthMm)} мм`
+              : 'Используется фактический замер ширины — раздутие от обода не учитывается'}
+          </p>
+        )}
       <button
         className="rounded border border-app-border bg-app-surface p-2 text-sm text-app-text active:opacity-80"
         onClick={onToggleUnit}
@@ -266,4 +278,9 @@ function formatPressure(bar: number, psi: number, unit: PressureUnit): string {
     return String(Math.round(psi))
   }
   return Math.abs(bar) < 1 ? bar.toFixed(2) : bar.toFixed(1)
+}
+
+/** Effective widths are reported to `0.1` mm (`@/core/calculator` rounds there). */
+function formatWidthMm(widthMm: number): string {
+  return widthMm.toFixed(1)
 }
