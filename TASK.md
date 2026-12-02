@@ -1,39 +1,29 @@
-# TASK.md — Step 12: Calibrate Width Curve Anchors (47–76 mm) & Wet Asphalt Coefficient
+## v2.0 Step 1: Industry Reference Dataset & Calibration Benchmark
 
-## Goal
-Fix under-inflated tire pressures on wide gravel and MTB tires (50–65 mm) on dry and wet tarmac without breaking narrow road, BMX, cargo, or fatbike benchmarks.
+### Goal
+Create a standalone, pure-TypeScript reference dataset using verified industry benchmark values (SILCA, SRAM AXS, Wolf Tooth, Frank Berto) and a calibration test suite to measure baseline accuracy of the current v1.0 engine before implementing the v2.0 torus-volume physics core.
 
-## Root Cause
-In `src/core/calculator.ts`, `WIDTH_CURVE_ANCHORS` has an artificial cliff between `47 mm` (`0.458`) and `53 mm` (`0.316`) (−31% drop over 6 mm), followed by an almost flat segment to `62 mm` (`0.3105`). Combined with `wet_asphalt: 0.95`, a 55 mm MTB XC setup at 71 kg drops to `1.4 / 1.6 bar` instead of `1.6–1.8 bar`.
-
-## Required Changes
-
-### 1. `src/core/calculator.ts` — Smooth `WIDTH_CURVE_ANCHORS` (47–76 mm)
-Update only the 47–76 mm anchors so the curve decreases smoothly and monotonically (keep all other anchors unchanged):
-- `47`: `0.472` (was `0.458`)
-- `53`: `0.365` (was `0.316`)
-- `62`: `0.335` (was `0.3105`)
-- `76`: `0.255` (was `0.25`)
-
-### 2. `src/core/calculator.ts` — Refine `SURFACE_COEFFICIENTS` & `BIKE_TYPE_COEFFICIENTS`
-- Set `wet_asphalt: 0.97` (was `0.95`) so wet tarmac applies a realistic −3% adjustment instead of −5% on wide casings.
-- Keep `gravel: 0.94` and set `mtb_xc: 0.98` (was `1.02`) so identical 55 mm tires on tarmac stay within ~4% across Gravel and MTB XC instead of diverging artificially by frame label.
-- Do NOT touch UI components, storage schemas, or other discipline coefficients (`bmx_*`, `cargo`, `fat`, `road`, etc.).
-
-### 3. `src/core/__tests__/calculator.test.ts` — Update & Add Golden Master Tests
-- Adjust existing `expectBetween` ranges where the smoothed 53–62 mm curve raises wide-tire tarmac/trail outputs slightly:
-  - 55 mm Gravel/XC tarmac (`93 kg`): `1.75–2.05 bar` front / `1.95–2.25 bar` rear; rough gravel: `1.45–1.75 bar` front / `1.65–1.95 bar` rear.
-  - 61 mm MTB tarmac (`83 kg`): `1.70–1.95 bar` front / `1.90–2.15 bar` rear; trail: `1.40–1.65 bar` front / `1.60–1.85 bar` rear.
-  - BMX Park (`60 mm`, `85 kg`): `3.6–4.5 bar` front / `4.5–5.7 bar` rear.
-- Add new Golden Master test cases:
-  1. **MTB XC 55 mm on Wet & Dry Tarmac (`61 kg` rider + `10 kg` bike, tubeless, 29"):**
-     - `wet_asphalt`: `1.55–1.75 bar` front / `1.75–1.95 bar` rear.
-     - `dry_asphalt`: `1.60–1.85 bar` front / `1.80–2.05 bar` rear.
-     - Parity check: `gravel` vs `mtb_xc` on the same 55 mm tire on `dry_asphalt` diverges by `<= 10%`.
-  2. **MTB Trail 61 mm on Dry Tarmac (`71.5 kg` rider + `9.5 kg` bike + `2 kg` gear, tubeless, 29"):** `1.70–1.90 bar` front / `1.90–2.10 bar` rear.
-  3. **Width Curve Monotonicity & No-Cliff Check (`47 mm > 53 mm > 62 mm > 76 mm`):** verify strictly decreasing pressure with `< 30%` drop between 47 mm and 53 mm.
-
-## Acceptance Criteria
-1. `npm test`, `npm run lint`, and `npm run build` pass with zero errors and zero warnings.
-2. `src/core/` remains 100% pure TypeScript (no React, DOM, or Telegram SDK imports, no `any`).
-3. Append **Step 12** summary and benchmark numbers to `AGENT_LOG.md`.
+### Requirements
+1. **Create `src/core/referenceDataset.ts`**:
+   - Pure TypeScript (zero React, DOM, or Telegram SDK imports). Use `@/*` imports only.
+   - Export interface `ReferenceBenchmarkCase` with id, description, source, input parameters matching `CalculationInput` (or mapped cleanly to it), `expectedFrontBar`, `expectedRearBar`, and `toleranceBar` (default `0.15` bar for road/gravel, `0.10` bar for MTB/fatbike).
+   - Hardcode these exact 12 verified industry reference cases in `REFERENCE_CASES`:
+     1. `road_race_75`: 75 kg total, 28mm tubeless, 21mm inner rim, 700C, smooth pavement -> Front `4.70`, Rear `5.00` bar
+     2. `road_light_55`: 55 kg total, 28mm tubeless, 21mm inner rim, 700C, smooth pavement -> Front `3.70`, Rear `4.00` bar
+     3. `road_endurance_85`: 85 kg total, 32mm tubeless, 23mm inner rim, 700C, rough/worn pavement -> Front `4.10`, Rear `4.40` bar
+     4. `road_tubed_90`: 90 kg total, 28mm butyl tubed, 19mm inner rim, 700C, smooth pavement -> Front `5.30`, Rear `5.70` bar
+     5. `gravel_race_80`: 80 kg total, 40mm tubeless, 24mm inner rim, 700C, hardpack gravel -> Front `2.30`, Rear `2.50` bar
+     6. `gravel_rough_85`: 85 kg total, 45mm tubeless, 25mm inner rim, 700C, loose/rough gravel -> Front `1.90`, Rear `2.10` bar
+     7. `bikepack_105`: 105 kg total (with rear/frame cargo load), 45mm tubeless, 25mm inner rim, 700C, gravel -> Front `2.30`, Rear `2.70` bar
+     8. `xc_hardtail_78`: 78 kg total, 57mm (2.25") tubeless, 28mm inner rim, 29", dry trail/roots -> Front `1.35`, Rear `1.50` bar
+     9. `trail_full_88`: 88 kg total, 61mm (2.4") tubeless, 30mm inner rim, 29", rocky/roots trail -> Front `1.40`, Rear `1.60` bar
+     10. `enduro_insert_92`: 92 kg total, 63mm (2.5") tubeless with tire inserts, 30mm inner rim, 29", rough trail -> Front `1.30`, Rear `1.50` bar
+     11. `fatbike_snow_90`: 90 kg total, 114mm (4.5") tubeless, 80mm inner rim, 26", soft snow/sand -> Front `0.42`, Rear `0.48` bar
+     12. `city_commute_95`: 95 kg total, 38mm butyl tubed, 19mm inner rim, 700C, mixed city pavement -> Front `3.30`, Rear `3.80` bar
+2. **Create `src/core/__tests__/referenceBenchmark.test.ts`**:
+   - Use Node's native `node:test` and `node:assert/strict`.
+   - Map each `ReferenceBenchmarkCase` to `calculateTirePressure` using `@/core/calculator` and `@/core/defaults`.
+   - Print a concise diagnostic table to stdout (`Case ID | Expected F/R | Actual F/R | Delta F/R`) and overall Mean Absolute Error (MAE) in bar.
+   - Keep `npm test` green by asserting structural invariants (positive finite pressures, rear >= front, within physical min/max bounds) while logging exact MAE so we can tighten assertions to strict tolerance thresholds in Step 2.
+3. **Strict Compliance**:
+   - Follow `.clinerules` strictly (`@/*` path aliases, strict TypeScript without `any`).
