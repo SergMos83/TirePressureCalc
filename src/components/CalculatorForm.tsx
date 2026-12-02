@@ -9,6 +9,7 @@ import {
   MIN_BIKE_WEIGHT_KG,
   MIN_LUGGAGE_WEIGHT_KG,
   MIN_RIDER_WEIGHT_KG,
+  MTB_SUSPENSION_OPTIONS,
   RIDE_PRIORITY_SHORT_OPTIONS,
   RIM_INNER_WIDTH_MAX_MM,
   RIM_INNER_WIDTH_MIN_MM,
@@ -26,6 +27,7 @@ import {
   getBikeTypeOptions,
   getDefaultLuggageDistribution,
   normalizeLuggageDistribution,
+  resolveMtbSuspension,
 } from '@/core/defaults'
 import {
   applyBikeType,
@@ -49,6 +51,7 @@ import type {
   BikeType,
   CalculationInput,
   CalculatorMode,
+  MtbSuspension,
   RidePriority,
   TireWidthUnit,
   WheelDiameter,
@@ -62,7 +65,9 @@ import type {
  * Two modes share one form: **Базовый** edits a single wheel setup (every tire
  * edit is mirrored into `frontWheel` and `rearWheel`) and offers the five core
  * disciplines, while **Pro** adds the three-position ride priority toggle
- * (Комфорт / Баланс / Скорость), the ambient temperatures and an independent card
+ * (Комфорт / Баланс / Скорость), the ambient temperatures, the MTB frame-type
+ * toggle (`Хардтейл` / `Двухподвес`, shown for the four MTB disciplines only) and
+ * an independent card
  * per wheel (width, setup, rim width, profile, material, casing) with all 17
  * disciplines grouped into `<optgroup>` categories. The mode is a presentation
  * flag only: leaving Pro resets the priority to `balance` (see
@@ -200,6 +205,8 @@ export default function CalculatorForm({
   const luggageDistribution =
     normalizeLuggageDistribution(value.luggageDistribution) ??
     getDefaultLuggageDistribution(bikeType)
+  // `null` for every non-MTB discipline: only XC / trail / enduro / DH have a frame choice.
+  const mtbSuspension = resolveMtbSuspension(bikeType, value.mtbSuspension)
 
   const updateBike = (patch: Partial<CalculationInput['bike']>) => {
     onChange({ ...value, bike: { ...value.bike, ...patch } })
@@ -247,6 +254,15 @@ export default function CalculatorForm({
     }
     triggerHapticSelection()
     onChange({ ...value, ridePriority })
+  }
+
+  /** MTB frame type: a hardtail takes the rigid-rear adjustment, a full-suspension one not. */
+  const handleMtbSuspensionChange = (nextSuspension: MtbSuspension) => {
+    if (nextSuspension === mtbSuspension) {
+      return
+    }
+    triggerHapticSelection()
+    onChange({ ...value, mtbSuspension: nextSuspension })
   }
 
   /**
@@ -345,6 +361,22 @@ export default function CalculatorForm({
           options={getBikeTypeOptions(isProMode, bikeType)}
           value={bikeType}
         />
+        {/* Only the four MTB disciplines have a rear shock to configure. */}
+        {isProMode && mtbSuspension !== null && (
+          <div className={FIELD_CLASS}>
+            <p className={LABEL_CLASS}>Тип рамы МТБ</p>
+            <SegmentedField
+              ariaLabel="Тип рамы МТБ"
+              onChange={handleMtbSuspensionChange}
+              options={MTB_SUSPENSION_OPTIONS}
+              value={mtbSuspension}
+            />
+            <p className="text-xs text-app-muted">
+              Хардтейл — жёсткий задний треугольник (+6% к заднему колесу) · Двухподвес — амортизатор
+              гасит удары
+            </p>
+          </div>
+        )}
         <SelectField
           id="wheel-diameter"
           label="Диаметр колеса"

@@ -3,17 +3,21 @@ import {
   BIKE_TYPE_EMOJI,
   BIKE_TYPE_LABELS,
   LUGGAGE_DISTRIBUTION_OPTIONS,
+  MTB_SUSPENSION_LABELS,
   RIM_MATERIAL_OPTIONS,
   SURFACE_TYPE_OPTIONS,
   TUBE_TYPE_OPTIONS,
   getDefaultLuggageDistribution,
+  isMtbDiscipline,
   normalizeLuggageDistribution,
+  resolveMtbSuspension,
 } from '@/core/defaults'
 import { resolveProSettings } from '@/core/inputState'
 import type {
   BikeType,
   CalculationInput,
   LuggageDistribution,
+  MtbSuspension,
   PressureResult,
   RidePriority,
   RimMaterial,
@@ -66,10 +70,11 @@ const LUGGAGE_DISTRIBUTION_LABELS_MAP: ReadonlyMap<LuggageDistribution, string> 
 /**
  * Builds the chat-ready setup summary.
  *
- * Layout: header with the discipline emoji, weights, tire setup, the pressure
- * itself and then the optional Pro-mode notes (luggage position, temperature
- * compensation, the ride priority, carbon rims, ETRTO hookless limit, per-width
- * pressure ceiling) — one fact per line, so it survives narrow Telegram bubbles.
+ * Layout: header with the discipline emoji, weights, tire setup, the MTB frame
+ * type (when the discipline has one), the pressure itself and then the optional
+ * Pro-mode notes (luggage position, temperature compensation, the ride priority,
+ * carbon rims, ETRTO hookless limit, per-width pressure ceiling) — one fact per
+ * line, so it survives narrow Telegram bubbles.
  * The block always ends with `CALCULATION_SIGNATURE`.
  *
  * @param input The setup that produced `result` (same one shown in the form).
@@ -86,8 +91,14 @@ export function formatCalculationSummary(
     `${emojiFor(bikeType)} Расчёт давления: ${bikeTypeLabel(bikeType)} (${labelOrValue(SURFACE_TYPE_LABELS, input.surface)})`,
     buildWeightLine(input),
     buildTireLine(input.bike.frontWheel, input.bike.rearWheel),
-    buildPressureLine(result),
   ]
+
+  const suspensionLine = buildMtbSuspensionLine(bikeType, input.mtbSuspension)
+  if (suspensionLine !== null) {
+    lines.push(suspensionLine)
+  }
+
+  lines.push(buildPressureLine(result))
 
   const luggageLine = buildLuggageLine(input, proSettings.isProMode)
   if (luggageLine !== null) {
@@ -185,6 +196,32 @@ function buildRimMaterialLine(frontWheel: WheelSpec, rearWheel: WheelSpec): stri
   const materialLabel = frontIsCarbon && rearIsCarbon ? carbonLabel : `${alloyLabel} / ${carbonLabel}`
 
   return `🪶 Обода: ${materialLabel} (−3.5% давления)`
+}
+
+/**
+ * Frame type of an MTB setup (`Хардтейл` / `Двухподвес`).
+ *
+ * Only the four MTB disciplines have a frame choice, so the line stays silent for
+ * every other bike. A hardtail is worth calling out: its rigid rear triangle is
+ * exactly what raises the rear pressure.
+ */
+function buildMtbSuspensionLine(
+  bikeType: BikeType,
+  mtbSuspension: MtbSuspension | undefined,
+): string | null {
+  if (!isMtbDiscipline(bikeType)) {
+    return null
+  }
+
+  const suspension = resolveMtbSuspension(bikeType, mtbSuspension)
+  if (suspension === null) {
+    return null
+  }
+
+  const label = MTB_SUSPENSION_LABELS[suspension]
+  return suspension === 'hardtail'
+    ? `🔧 Рама: ${label} (+6% к заднему колесу)`
+    : `🔧 Рама: ${label}`
 }
 
 /**

@@ -1,8 +1,9 @@
-import { DEFAULT_PRO_SETTINGS, getDefaultWheelSpec } from '@/core/defaults'
+import { DEFAULT_PRO_SETTINGS, getDefaultMtbSuspension, getDefaultWheelSpec } from '@/core/defaults'
 import type {
   BikeType,
   CalculationInput,
   LuggageDistribution,
+  MtbSuspension,
   SurfaceType,
   TubeType,
   WheelDiameter,
@@ -89,6 +90,13 @@ export interface ReferenceBenchmarkCase {
   readonly bikeType: BikeType
   /** Surface of the chart, mapped onto the closest `SurfaceType`. */
   readonly surface: SurfaceType
+  /**
+   * MTB frame type the chart describes. Cross-country charts were measured on a
+   * hardtail, trail/enduro ones on a full-suspension bike; `undefined` means "use
+   * the discipline default" (`getDefaultMtbSuspension()`), which is the same
+   * choice, and non-MTB cases simply have no frame choice.
+   */
+  readonly mtbSuspension?: MtbSuspension
   /** Tire and rim of both wheels. */
   readonly wheel: ReferenceWheelSetup
   /** Published front pressure, in bar. */
@@ -214,6 +222,7 @@ export const REFERENCE_CASES: readonly ReferenceBenchmarkCase[] = [
     gearWeightKg: 0,
     bikeType: 'mtb_xc',
     surface: 'roots',
+    mtbSuspension: 'hardtail',
     wheel: { diameter: '29', tireWidthMm: 57, tubeType: 'tubeless', rimInnerWidthMm: 28 },
     expectedFrontBar: 1.35,
     expectedRearBar: 1.5,
@@ -227,6 +236,7 @@ export const REFERENCE_CASES: readonly ReferenceBenchmarkCase[] = [
     gearWeightKg: 0,
     bikeType: 'mtb_trail',
     surface: 'roots',
+    mtbSuspension: 'full_suspension',
     wheel: { diameter: '29', tireWidthMm: 61, tubeType: 'tubeless', rimInnerWidthMm: 30 },
     expectedFrontBar: 1.4,
     expectedRearBar: 1.6,
@@ -240,6 +250,7 @@ export const REFERENCE_CASES: readonly ReferenceBenchmarkCase[] = [
     gearWeightKg: 0,
     bikeType: 'mtb_enduro',
     surface: 'mtb_trail',
+    mtbSuspension: 'full_suspension',
     wheel: {
       diameter: '29',
       tireWidthMm: 63,
@@ -295,6 +306,11 @@ export function toCalculationInput(benchmarkCase: ReferenceBenchmarkCase): Calcu
     gearWeightKg: benchmarkCase.gearWeightKg,
     surface: benchmarkCase.surface,
     luggageDistribution: benchmarkCase.luggageDistribution,
+    // The chart's frame type; a non-MTB case resolves to `null` (no adjustment).
+    mtbSuspension:
+      benchmarkCase.mtbSuspension ??
+      getDefaultMtbSuspension(benchmarkCase.bikeType) ??
+      undefined,
     ...DEFAULT_PRO_SETTINGS,
     bike: {
       bikeType: benchmarkCase.bikeType,

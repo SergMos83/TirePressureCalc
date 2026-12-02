@@ -3,15 +3,19 @@ import {
   TEMPERATURE_INPUT_MAX_C,
   TEMPERATURE_INPUT_MIN_C,
   getDefaultLuggageDistribution,
+  getDefaultMtbSuspension,
   getDefaultWheelSpec,
   getTireWidthForWheelDiameter,
   normalizeLuggageDistribution,
+  normalizeMtbSuspension,
+  resolveMtbSuspension,
 } from '@/core/defaults'
 import type {
   BikeProfile,
   BikeType,
   CalculationInput,
   LuggageDistribution,
+  MtbSuspension,
   ProSettings,
   RidePriority,
   WheelDiameter,
@@ -43,8 +47,9 @@ export function syncRearWheelToFront(input: CalculationInput): CalculationInput 
  *
  * Leaving Pro mode aligns the rear wheel with the front one (rim material
  * included) and resets the Pro-only overrides to their neutral values
- * (`balance` priority, `20 °C` / `20 °C`), so Basic mode can never calculate with
- * a hidden comfort, speed or temperature setting the user no longer sees.
+ * (`balance` priority, `20 °C` / `20 °C`, discipline frame type), so Basic mode
+ * can never calculate with a hidden comfort, speed, temperature or hardtail
+ * setting the user no longer sees.
  */
 export function applyModeSwitch(input: CalculationInput, isProMode: boolean): CalculationInput {
   if (isProMode) {
@@ -57,6 +62,9 @@ export function applyModeSwitch(input: CalculationInput, isProMode: boolean): Ca
     ridePriority: DEFAULT_PRO_SETTINGS.ridePriority,
     inflationTempC: DEFAULT_PRO_SETTINGS.inflationTempC,
     ridingTempC: DEFAULT_PRO_SETTINGS.ridingTempC,
+    // The frame type is a Pro control too, so Basic mode falls back to the
+    // discipline default instead of calculating with a hidden choice.
+    mtbSuspension: getDefaultMtbSuspension(input.bike.bikeType) ?? undefined,
   }
 }
 
@@ -65,7 +73,7 @@ export function applyModeSwitch(input: CalculationInput, isProMode: boolean): Ca
  * bike type (`@/core/defaults`), so picking a fat bike immediately yields
  * 100 mm tires on 80 mm rims and a road bike 28 mm on 19 mm. The luggage
  * distribution follows the discipline too (rear rack for touring, front cargo
- * for a cargo bike, bikepacking elsewhere).
+ * for a cargo bike, bikepacking elsewhere), and so does the MTB frame type.
  */
 export function applyBikeType(input: CalculationInput, bikeType: BikeType): CalculationInput {
   const wheel = getDefaultWheelSpec(bikeType)
@@ -73,6 +81,7 @@ export function applyBikeType(input: CalculationInput, bikeType: BikeType): Calc
   return {
     ...input,
     luggageDistribution: getDefaultLuggageDistribution(bikeType),
+    mtbSuspension: nextMtbSuspension(input.bike.bikeType, input.mtbSuspension, bikeType),
     bike: {
       ...input.bike,
       bikeType,
@@ -80,6 +89,31 @@ export function applyBikeType(input: CalculationInput, bikeType: BikeType): Calc
       rearWheel: { ...wheel },
     },
   }
+}
+
+/**
+ * Frame type after a discipline change.
+ *
+ * A stored choice that differs from the previous discipline's default is a manual
+ * override and survives the switch; otherwise the new discipline's default
+ * applies (XC → hardtail, trail / enduro / DH → full suspension), and a non-MTB
+ * bike clears the field because it has no frame choice at all.
+ */
+function nextMtbSuspension(
+  previousBikeType: BikeType,
+  current: MtbSuspension | undefined,
+  nextBikeType: BikeType,
+): MtbSuspension | undefined {
+  const nextDefault = getDefaultMtbSuspension(nextBikeType)
+  if (nextDefault === null) {
+    return undefined
+  }
+
+  const currentChoice = normalizeMtbSuspension(current)
+  const previousDefault = getDefaultMtbSuspension(previousBikeType)
+  const isManualOverride =
+    currentChoice !== null && previousDefault !== null && currentChoice !== previousDefault
+  return isManualOverride ? currentChoice : nextDefault
 }
 
 /**
@@ -157,9 +191,9 @@ function resolveTemperatureC(temperatureC: number | undefined, fallbackC: number
  * can nudge the user to press "Обновить".
  *
  * Compares exactly the parameters a preset stores (discipline, weights, surface,
- * luggage distribution, mode, ride priority, temperatures and both wheel specs).
- * Optional fields are resolved first, so a preset saved before those fields
- * existed is compared against the neutral defaults instead of looking
+ * luggage distribution, MTB frame type, mode, ride priority, temperatures and both
+ * wheel specs). Optional fields are resolved first, so a preset saved before those
+ * fields existed is compared against the neutral defaults instead of looking
  * "modified".
  *
  * @returns `false` when no preset is selected — there is nothing to keep in sync.
@@ -180,6 +214,8 @@ export function hasUnsavedPresetChanges(
     input.surface !== activeBike.surface ||
     resolveLuggageDistribution(input.luggageDistribution, input.bike.bikeType) !==
       resolveLuggageDistribution(activeBike.luggageDistribution, activeBike.bikeType) ||
+    resolveMtbSuspension(input.bike.bikeType, input.mtbSuspension) !==
+      resolveMtbSuspension(activeBike.bikeType, activeBike.mtbSuspension) ||
     !isSameValue(input.riderWeightKg, activeBike.riderWeightKg) ||
     !isSameValue(input.gearWeightKg, activeBike.gearWeightKg) ||
     !isSameValue(input.bike.bikeWeightKg, activeBike.bikeWeightKg) ||

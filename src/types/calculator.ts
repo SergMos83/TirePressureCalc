@@ -88,6 +88,18 @@ export type CasingType = 'race' | 'standard' | 'reinforced'
 export type RimMaterial = 'alloy' | 'carbon'
 
 /**
+ * MTB frame type: a hardtail has a rigid rear triangle, a full-suspension frame
+ * absorbs a part of the impact.
+ *
+ * Only the four MTB disciplines (`mtb_xc`, `mtb_trail`, `mtb_enduro`, `mtb_dh`)
+ * read it — for every other bike the field is meaningless and ignored. The
+ * discipline-aware defaults (`'hardtail'` for cross-country, `'full_suspension'`
+ * for trail / enduro / DH) live in `@/core/defaults`; the physics adjustment is
+ * in `@/core/calculator`.
+ */
+export type MtbSuspension = 'hardtail' | 'full_suspension'
+
+/**
  * Ride priority of the Pro-mode toggle, three positions.
  *
  * `'balance'` (`1.00×`) is the neutral, calibrated baseline and the only value
@@ -190,6 +202,12 @@ export interface BikeProfile {
   ridePriority?: RidePriority
   inflationTempC?: number
   ridingTempC?: number
+  /**
+   * MTB frame type stored with the preset. Presets saved before it existed (and
+   * every non-MTB preset) load with the discipline default, see
+   * `resolveMtbSuspension()` in `@/core/defaults`.
+   */
+  mtbSuspension?: MtbSuspension
 }
 
 /** Calculation-relevant subset of a preset (no identity, no ride context). */
@@ -209,6 +227,15 @@ export interface CalculationInput {
    * while `gearWeightKg > 0`.
    */
   luggageDistribution?: LuggageDistribution
+  /**
+   * MTB frame type. A hardtail (`'hardtail'`) has no shock, so its rigid rear
+   * triangle takes a 6 % bigger dynamic load and its steeper geometry shifts the
+   * rider slightly forward; a full-suspension frame (`'full_suspension'`) is the
+   * calibrated baseline. Only the four MTB disciplines read the field, and
+   * `resolveMtbSuspension()` in `@/core/defaults` supplies the discipline default
+   * when it is missing.
+   */
+  mtbSuspension?: MtbSuspension
   /**
    * @deprecated Superseded by `inflationTempC` / `ridingTempC`; kept so older
    * callers keep compiling. The engine no longer reads it.

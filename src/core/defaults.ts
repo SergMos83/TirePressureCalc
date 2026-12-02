@@ -4,6 +4,7 @@ import type {
   CasingType,
   CalculationInput,
   LuggageDistribution,
+  MtbSuspension,
   ProSettings,
   RidePriority,
   RimMaterial,
@@ -261,6 +262,82 @@ function buildLabelMap<TValue extends string>(
     labels[option.value] = option.label
   }
   return labels
+}
+
+/**
+ * The four MTB disciplines — the only ones with a frame-type choice.
+ *
+ * Cross-country bikes are the hardtails, trail / enduro / downhill bikes ship as
+ * full-suspension, and no other discipline (gravel, fat bike, city …) has a rear
+ * shock to configure.
+ */
+export const MTB_DISCIPLINES: readonly BikeType[] = [
+  'mtb_xc',
+  'mtb_trail',
+  'mtb_enduro',
+  'mtb_dh',
+]
+
+/** Segmented `Хардтейл` / `Двухподвес` control of the Pro section. */
+export const MTB_SUSPENSION_OPTIONS: { value: MtbSuspension; label: string }[] = [
+  { value: 'hardtail', label: 'Хардтейл' },
+  { value: 'full_suspension', label: 'Двухподвес' },
+]
+
+/** Russian label of every frame type, keyed by its value. */
+export const MTB_SUSPENSION_LABELS: Record<MtbSuspension, string> = buildLabelMap(
+  MTB_SUSPENSION_OPTIONS,
+)
+
+/** True for `'mtb_xc'` / `'mtb_trail'` / `'mtb_enduro'` / `'mtb_dh'`. */
+export function isMtbDiscipline(bikeType: BikeType): boolean {
+  return MTB_DISCIPLINES.some((mtbBikeType) => mtbBikeType === bikeType)
+}
+
+/**
+ * Frame type assumed for a discipline before the rider picks one.
+ *
+ * Cross-country is the hardtail discipline (rigid rear triangle, steeper
+ * geometry), while trail, enduro and downhill bikes are ridden with a rear
+ * shock. Returns `null` for every non-MTB discipline, which has no such choice.
+ */
+export function getDefaultMtbSuspension(bikeType: BikeType | undefined): MtbSuspension | null {
+  if (bikeType === undefined || !isMtbDiscipline(bikeType)) {
+    return null
+  }
+  return bikeType === 'mtb_xc' ? 'hardtail' : 'full_suspension'
+}
+
+/**
+ * Normalizes a raw (stored) frame type.
+ *
+ * Returns `null` for anything unknown, so the storage layer and the form can
+ * fall back to `getDefaultMtbSuspension()` instead of trusting stored text.
+ */
+export function normalizeMtbSuspension(value: unknown): MtbSuspension | null {
+  if (typeof value !== 'string') {
+    return null
+  }
+  const known = MTB_SUSPENSION_OPTIONS.find((option) => option.value === value)
+  return known?.value ?? null
+}
+
+/**
+ * Effective frame type of a setup.
+ *
+ * An explicit, valid value wins (the rider's choice); otherwise the discipline
+ * default applies. A non-MTB bike always resolves to `null`, i.e. "no
+ * adjustment", which keeps the field harmless for every other discipline.
+ */
+export function resolveMtbSuspension(
+  bikeType: BikeType,
+  value: MtbSuspension | undefined,
+): MtbSuspension | null {
+  const fallback = getDefaultMtbSuspension(bikeType)
+  if (fallback === null) {
+    return null
+  }
+  return normalizeMtbSuspension(value) ?? fallback
 }
 
 /**

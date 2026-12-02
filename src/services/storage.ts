@@ -19,6 +19,8 @@ import {
   getDefaultWheelSpec,
   normalizeBikeType,
   normalizeLuggageDistribution,
+  normalizeMtbSuspension,
+  resolveMtbSuspension,
 } from '@/core/defaults'
 import {
   CLOUD_STORAGE_VALUE_LIMIT_BYTES,
@@ -280,6 +282,12 @@ function parseBikeProfile(value: unknown, fallbackRiderWeightKg: number): BikePr
     ? value.inflationTempC
     : DEFAULT_INFLATION_TEMP_C
   const ridingTempC = isTemperatureC(value.ridingTempC) ? value.ridingTempC : DEFAULT_RIDING_TEMP_C
+  // Added with the MTB frame-type toggle: a preset saved before it existed (or one
+  // carrying an unknown value) falls back to the discipline default, and a non-MTB
+  // bike simply has no frame choice.
+  const mtbSuspension =
+    resolveMtbSuspension(bikeType, normalizeMtbSuspension(value.mtbSuspension) ?? undefined) ??
+    undefined
 
   return {
     id,
@@ -296,6 +304,7 @@ function parseBikeProfile(value: unknown, fallbackRiderWeightKg: number): BikePr
     ridePriority,
     inflationTempC,
     ridingTempC,
+    mtbSuspension,
   }
 }
 

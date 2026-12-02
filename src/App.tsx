@@ -3,7 +3,12 @@ import CalculatorForm from '@/components/CalculatorForm'
 import ResultDisplay from '@/components/ResultDisplay'
 import { APP_TITLE } from '@/core/appInfo'
 import { calculateTirePressure } from '@/core/calculator'
-import { DEFAULT_INPUT, DEFAULT_TIRE_WIDTH_UNIT, DEFAULT_USER_STORAGE } from '@/core/defaults'
+import {
+  DEFAULT_INPUT,
+  DEFAULT_TIRE_WIDTH_UNIT,
+  DEFAULT_USER_STORAGE,
+  resolveMtbSuspension,
+} from '@/core/defaults'
 import { hasUnsavedPresetChanges, resolveProSettings } from '@/core/inputState'
 import { loadUserData, saveUserData } from '@/services/storage'
 import { initTelegramWebApp, triggerHapticNotification } from '@/telegram/webApp'
@@ -311,6 +316,7 @@ function createInputFromBike(bike: BikeProfile): CalculationInput {
     surface: bike.surface,
     luggageDistribution: bike.luggageDistribution,
     ...resolveProSettings(bike),
+    mtbSuspension: resolveMtbSuspension(bike.bikeType, bike.mtbSuspension) ?? undefined,
     bike: toBikeSetup(bike),
   }
 }
@@ -322,6 +328,7 @@ function createBikeProfile(name: string, input: CalculationInput): BikeProfile {
     ...toBikeSetup(input.bike),
     ...toRideContext(input),
     ...resolveProSettings(input),
+    mtbSuspension: resolveMtbSuspension(input.bike.bikeType, input.mtbSuspension) ?? undefined,
   }
 }
 
@@ -332,6 +339,7 @@ function applyInputToBike(bike: BikeProfile, input: CalculationInput): BikeProfi
     ...toBikeSetup(input.bike),
     ...toRideContext(input),
     ...resolveProSettings(input),
+    mtbSuspension: resolveMtbSuspension(input.bike.bikeType, input.mtbSuspension) ?? undefined,
   }
 }
 

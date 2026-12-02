@@ -1,26 +1,23 @@
-## v2.0 Step 2: Torus-Volume & Contact-Patch Physics Core
+## v2.0 Step 3: MTB Suspension Type (Hardtail vs Full-Suspension) & Log Archiving
 
 ### Goal
-Replace the piecewise `WIDTH_CURVE_ANCHORS` lookup table and discipline pressure multipliers in `src/core/calculator.ts` with a unified physical model based on torus air-chamber geometry, effective tire width on rim, wheel BSD diameter, and bike-specific load distribution. Tighten `referenceBenchmark.test.ts` so all 12 industry benchmark cases pass within their strict `toleranceBar`.
+Add MTB suspension selection (`hardtail` vs `full_suspension`) to the v2.0 physics engine, Pro-mode UI, storage persistence, and chat share summary, while archiving verbose v1.0 logs to reduce token overhead.
 
-### Architecture & Physics Model Requirements
-1. **Effective Tire Width & Torus Volume Geometry (`src/core/calculator.ts`)**:
-   - Remove `WIDTH_CURVE_ANCHORS` and linear interpolation over width anchors.
-   - Compute ETRTO-aligned reference rim width $W_{\text{ref}}(W_{\text{nom}})$ as a smooth continuous function of nominal tire width (e.g., 19mm at 28mm tire, 23mm at 40mm tire, 29mm at 60mm tire, 80mm at 114mm tire).
-   - Compute effective inflated tire width: $W_{\text{eff}} = W_{\text{nom}} + 0.42 \cdot (W_{\text{rim}} - W_{\text{ref}}(W_{\text{nom}}))$, clamped safely so extreme rim combinations never invert or explode.
-   - Factor in wheel Bead Seat Diameter (`BSD` in mm, e.g., 622mm for 700C/29", 584mm for 650B/27.5", 559mm for 26", 406mm for 20") as a smooth volumetric scaling term $(622 / \text{BSD})^{0.35}$ so smaller-diameter wheels with lower air volume receive proportionally higher base pressure.
-2. **Base Pressure from Wheel Load & Tire Drop Mechanics**:
-   - Compute per-wheel vertical load $L_f, L_r$ (in kg) from rider weight, bike weight, bike discipline static weight split (front/rear ratio), and `luggageDistribution` offsets.
-   - Replace `BIKE_TYPE_COEFFICIENTS` pressure multipliers with explicit discipline physics profiles containing:
-     - `frontWeightRatio` (e.g., `0.45` road race/TT, `0.43` endurance/gravel, `0.41` XC/trail/enduro, `0.38` city/upright)
-     - `chassisImpactFactor` (subtle dynamic load factor: e.g., `1.00` road/rigid baseline, `0.95` full-suspension damping absorption, `1.03` rigid urban curb impact).
-   - Compute base wheel pressure (in bar) from wheel load $L_i$ and effective width $W_{\text{eff}}$ using a calibrated power-law contact-patch equation:
-     $$P_{\text{base}, i} = K \cdot \frac{L_i^{\alpha}}{W_{\text{eff}}^{\beta}} \cdot \left(\frac{622}{\text{BSD}}\right)^{0.35} \cdot f_{\text{chassis}}$$
-     calibrated so all 12 cases in `REFERENCE_CASES` match SILCA, SRAM AXS, and Wolf Tooth targets within `toleranceBar`.
-3. **Volume-Scaled Tubeless & Casing Modifiers**:
-   - Replace flat tubed/tubeless multiplier with a smooth width-dependent transition: on narrow road tires (25–30mm), tubed vs tubeless difference is ~9–11% (due to small air volume and rim-bottoming limits), smoothly scaling to ~15–17% on gravel/MTB tires (40mm+) where pinch-flat elimination dominates.
-   - Preserve all existing v1.0 safety & Pro features: Hookless ETRTO 5.0 bar hard cap, minimum/maximum tire safety clamping, tire inserts (`tubeless_insert`) pressure reduction, TPI casing stiffness adjustment, rim material (`alloy`/`carbon`), surface roughness modifiers, ride goal (`comfort`/`balance`/`speed`), and Gay-Lussac temperature compensation.
-4. **Strict Benchmark & Regression Tests**:
-   - Update `src/core/__tests__/referenceBenchmark.test.ts` to assert that **all 12 cases** in `REFERENCE_CASES` satisfy `Math.abs(actualFront - expectedFront) <= toleranceBar` and `Math.abs(actualRear - expectedRear) <= toleranceBar`, and overall MAE is `< 0.08` bar.
-   - Ensure all 41 existing core unit tests continue to pass (updating any legacy test only if it asserted an outdated v1.0 magic constant rather than physical behavior, documenting why).
-   - Follow `.clinerules` strictly: pure TypeScript in `src/core/`, `@/*` path aliases, no `any`.
+### Requirements
+1. **Archive `AGENT_LOG.md` & Update `.clinerules`**:
+   - Move detailed v1.0 entries (Steps 1–12) from `AGENT_LOG.md` into `docs/AGENT_LOG_v1.md`.
+   - Keep `AGENT_LOG.md` concise: a 5-line summary of v1.0 + v2.0 Step 1, Step 2, and Step 3 entries.
+   - Add a rule in `.clinerules` instructing future tasks to keep `AGENT_LOG.md` entries concise (max 4 lines per step).
+2. **Core Physics & Types (`src/core/`)**:
+   - Add optional field `mtbSuspension?: 'hardtail' | 'full_suspension'` to `CalculationInput` (with discipline-aware defaults in `src/core/defaults.ts`: `'hardtail'` for `mtb_xc`, `'full_suspension'` for `mtb_trail`, `mtb_enduro`, and `mtb_dh`).
+   - Apply physical adjustment in `src/core/calculator.ts` **only** when `bikeType` is an MTB discipline (`mtb_xc`, `mtb_trail`, `mtb_enduro`, `mtb_dh`):
+     - When `mtbSuspension === 'hardtail'` on a trail/enduro/DH profile (or compared to full-suspension baseline), increase rear wheel dynamic impact load by `+6%` (`1.06` multiplier on rear wheel) and shift `frontWeightRatio` forward by `+0.015` due to rigid rear triangle and steeper XC-like geometry.
+     - Ensure existing `REFERENCE_CASES` (`xc_hardtail_78` as hardtail, `trail_full_88` and `enduro_insert_92` as full-suspension) continue to pass all 12 benchmark thresholds with MAE `< 0.08` bar.
+   - Include suspension type label (`Хардтейл` / `Двухподвес`) in `src/core/shareSummary.ts` when an MTB discipline is selected.
+   - Keep `src/core/` 100% pure TypeScript with `@/*` path aliases and zero `any`.
+3. **UI & Persistence (`src/`)**:
+   - In Pro mode, when an MTB discipline (`mtb_xc`, `mtb_trail`, `mtb_enduro`, `mtb_dh`) is selected, render a clean segmented control **«Тип рамы МТБ»**: `Хардтейл` / `Двухподвес`.
+   - Automatically set the sensible default when switching between `mtb_xc` (defaults to `hardtail`) and `mtb_trail`/`mtb_enduro`/`mtb_dh` (defaults to `full_suspension`), while preserving manual user override.
+   - Persist `mtbSuspension` in storage (`user_data_v1`) with safe backward-compatible fallback for existing saved user profiles.
+4. **Tests & Verification**:
+   - Add unit tests in `src/core/__tests__/` verifying hardtail vs full-suspension rear pressure delta (`rearHardtail > rearFullSuspension` for identical rider/tire setup), default assignment per MTB discipline, share summary formatting, and full `referenceBenchmark.test.ts` pass.

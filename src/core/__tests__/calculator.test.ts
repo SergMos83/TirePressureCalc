@@ -33,6 +33,7 @@ import type {
   CalculationInput,
   CasingType,
   LuggageDistribution,
+  MtbSuspension,
   PressureResult,
   RidePriority,
   RimMaterial,
@@ -66,6 +67,14 @@ import type {
  * calibrated torus values; every relational and guardrail assertion is unchanged.
  */
 
+/**
+ * One rounding step of the engine's bar output (1 decimal).
+ *
+ * Two disciplines whose calibrated factors differ by less than ~2 % can land on
+ * either side of a rounding step, so a relational assertion allows this much slack.
+ */
+const MTB_LADDER_ROUNDING_STEP_BAR = 0.1
+
 /** Per-wheel overrides on top of the discipline preset. */
 interface WheelOverrides {
   diameter?: WheelDiameter
@@ -90,6 +99,12 @@ interface SetupOptions {
   isProMode?: boolean
   inflationTempC?: number
   ridingTempC?: number
+  /**
+   * MTB frame type. `undefined` leaves the field alone, i.e. the engine applies
+   * no hardtail correction and the output is the calibrated full-suspension
+   * baseline (see `mtbSuspension.test.ts` for the hardtail branch).
+   */
+  mtbSuspension?: MtbSuspension
   /** Front wheel overrides; the rear wheel copies the result unless overridden. */
   frontWheel?: WheelOverrides
   rearWheel?: WheelOverrides
@@ -131,6 +146,7 @@ function buildInput(options: SetupOptions): CalculationInput {
     ridePriority: options.ridePriority ?? 'balance',
     inflationTempC: options.inflationTempC,
     ridingTempC: options.ridingTempC,
+    mtbSuspension: options.mtbSuspension,
   }
 }
 
@@ -209,8 +225,12 @@ describe('Golden Master: multi-range pressure calibration', () => {
       diameter: '29',
       rimInnerWidthMm: 25,
     }
-    const run = (bikeType: BikeType, surface: SurfaceType): PressureResult =>
-      calculate({ bikeType, riderWeightKg: 93, surface, frontWheel: wheel })
+    const run = (
+      bikeType: BikeType,
+      surface: SurfaceType,
+      mtbSuspension?: MtbSuspension,
+    ): PressureResult =>
+      calculate({ bikeType, riderWeightKg: 93, surface, mtbSuspension, frontWheel: wheel })
 
     const gravelTarmac = run('gravel', 'tarmac')
     const gravelRough = run('gravel', 'gravel_rough')
@@ -221,8 +241,10 @@ describe('Golden Master: multi-range pressure calibration', () => {
 
     // Step 12: XC and gravel now differ by ~4 % (0.98 vs 0.94) on the very same
     // tire + rim combination instead of diverging by 8 % by frame label alone.
-    const xcTarmac = run('mtb_xc', 'tarmac')
-    const xcRough = run('mtb_xc', 'gravel_rough')
+    // v2.0 Step 3 models the frame type too, so the XC runs are the hardtail the
+    // discipline ships with (+6 % rear load, +0.015 front share).
+    const xcTarmac = run('mtb_xc', 'tarmac', 'hardtail')
+    const xcRough = run('mtb_xc', 'gravel_rough', 'hardtail')
     expectBetween(xcTarmac.front.bar, 2.05, 2.3, 'xc tarmac front')
     expectBetween(xcTarmac.rear.bar, 2.25, 2.5, 'xc tarmac rear')
     expectBetween(xcRough.front.bar, 1.7, 1.9, 'xc rough front')
@@ -281,13 +303,24 @@ describe('Golden Master: multi-range pressure calibration', () => {
       'an XC rider on a dirt path is never softer than on trail',
     )
 
-    // Pro presets stay available with proportionally lower pressure. XC and trail
-    // now share the top of the ladder (0.98 vs 1.00), so their rounded results
-    // may tie.
+    // Pro presets stay available with proportionally lower pressure. The ladder
+    // compares the frame each discipline actually ships with: the hardtail XC (its
+    // rigid rear triangle is modelled as a penalty, which costs it ~2 %) against the
+    // full-suspension trail / enduro / DH bikes. XC and trail therefore tie within
+    // one 0.1 bar rounding step, while enduro and DH stay strictly softer.
     const ladder = (['mtb_xc', 'mtb_trail', 'mtb_enduro', 'mtb_dh'] as BikeType[]).map(
-      (bikeType) => calculate(buildSetup('mtb_trail', bikeType)),
+      (bikeType) =>
+        calculate({
+          ...buildSetup('mtb_trail', bikeType),
+          mtbSuspension: bikeType === 'mtb_xc' ? 'hardtail' : 'full_suspension',
+        }),
     )
-    for (let index = 1; index < ladder.length; index += 1) {
+    assert.ok(
+      ladder[0].front.bar + MTB_LADDER_ROUNDING_STEP_BAR >= ladder[1].front.bar,
+      `the hardtail XC must stay within a rounding step of the trail bike: ` +
+        `${ladder[0].front.bar} vs ${ladder[1].front.bar}`,
+    )
+    for (let index = 2; index < ladder.length; index += 1) {
       assert.ok(
         ladder[index - 1].front.bar >= ladder[index].front.bar,
         `the MTB ladder must not rise: ${ladder[index - 1].front.bar} → ${ladder[index].front.bar}`,

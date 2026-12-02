@@ -34,15 +34,14 @@ These rules are MANDATORY for every future task in this repository.
 1. Read the current task from `TASK.md` before writing any code.
 2. Implement the change, keeping files small and focused.
 3. Validate: `npm.cmd run build` (and `tsc -b --noEmit` when relevant) must pass with zero errors.
-4. After completing a task, append a concise entry to `AGENT_LOG.md` using this format:
+4. After completing a task, append a concise entry to `AGENT_LOG.md` — **at most 4 lines per step**:
    ```
    ## YYYY-MM-DD — Step N: <short title>
-   - Files created: <list>
-   - Files modified: <list>
-   - Summary: <1–3 sentences: what was done and why>
+   - Files: <created / modified>
+   - Summary: <one sentence — what and why; no long measurement lists>
    - Build: <ok / errors>
    ```
-   Newest entry goes at the end of the file.
+   Newest entry goes at the end of the file. Verbose detail (per-scenario numbers, probe results) does NOT belong in `AGENT_LOG.md`: keep it in an archive under `docs/` (e.g. `docs/AGENT_LOG_v1.md`) or in the code/tests themselves.
 
 ## 6. Output Format (CRITICAL)
 - NEVER print full file contents in chat responses.

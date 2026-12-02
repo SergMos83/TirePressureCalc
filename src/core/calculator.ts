@@ -10,6 +10,7 @@ import {
   TEMPERATURE_MAX_C,
   TEMPERATURE_MIN_C,
   getDefaultLuggageDistribution,
+  isMtbDiscipline,
   normalizeLuggageDistribution,
 } from '@/core/defaults'
 import type {
@@ -40,7 +41,10 @@ import type {
  *   1. axle load = (rider + bike) × discipline front-weight ratio + luggage ×
  *      luggage share (the rider sits roughly where the discipline says, the
  *      luggage sits where the racks / bags put it, so a rear rack loads the rear
- *      wheel far more than a bikepacking setup of the same mass)
+ *      wheel far more than a bikepacking setup of the same mass). An MTB setup
+ *      that explicitly rides a hardtail adds the rigid-rear correction: the rear
+ *      axle load grows by 6 % (no shock absorbs the impact) and the front-weight
+ *      ratio moves 0.015 forward (steeper, XC-like geometry)
  *   2. effective air-chamber width `W_eff = W_nom + 0.42 × (W_rim − W_ref(W_nom))`
  *      — the ETRTO reference rim of a casing grows as a power law of its width
  *      (19 mm under 28 mm, 23 mm under 40 mm, 28.6 mm under 60 mm) and hands
@@ -286,6 +290,24 @@ const COLD_RIDE_TEMP_C = 5
 /** A foam insert / liner carries part of the load, so the casing needs less air. */
 const INSERT_PRESSURE_MULTIPLIER = 0.9
 
+/**
+ * Rigid rear triangle of a hardtail — extra dynamic load on the rear wheel.
+ *
+ * Without a shock the whole impact of a bump reaches the casing, so the rear
+ * wheel of the same rider, tire and pressure setting works 6 % harder than on
+ * the full-suspension baseline the calibration charts were fitted to.
+ */
+const HARDTEIL_REAR_LOAD_FACTOR = 1.06
+
+/**
+ * Hardtail geometry — shift of the front-weight ratio toward the front wheel.
+ *
+ * A hardtail keeps the steeper, shorter XC front end, so `0.015` more of the
+ * rider + bike mass sits on the front axle; together with the rear factor this
+ * is the whole hardtail correction of the model.
+ */
+const HARDTEIL_FRONT_WEIGHT_SHIFT = 0.015
+
 /** Comfort goal: extra watts per kg of system weight, with a realistic floor. */
 const COMFORT_WATT_FACTOR = 0.05
 const MIN_COMFORT_WATT_DELTA = 2
@@ -348,7 +370,11 @@ const DISCIPLINE_PHYSICS_PROFILES: Record<BikeType, DisciplinePhysicsProfile> = 
   track: { frontWeightRatio: 0.49, chassisImpactFactor: 1.02 },
   gravel: { frontWeightRatio: 0.465, chassisImpactFactor: 0.884 },
   cyclocross: { frontWeightRatio: 0.465, chassisImpactFactor: 0.9 },
-  mtb_xc: { frontWeightRatio: 0.455, chassisImpactFactor: 0.92 },
+  // The XC charts are measured on hardtails, so this factor sits under the
+  // hardtail correction applied in `calculateAxleLoads` (+6 % rear load, +0.015
+  // front share): a full-suspension XC bike therefore runs slightly softer than
+  // the published hardtail numbers, the way the same rider would on a rear shock.
+  mtb_xc: { frontWeightRatio: 0.455, chassisImpactFactor: 0.9 },
   mtb_trail: { frontWeightRatio: 0.455, chassisImpactFactor: 0.92 },
   mtb_enduro: { frontWeightRatio: 0.455, chassisImpactFactor: 0.881 },
   // A downhill bike is ridden behind the bars with a full-suspension rear.
@@ -601,11 +627,30 @@ function calculateAxleLoads(input: CalculationInput): AxleLoads {
 
   const profile = resolveDisciplineProfile(bikeType)
   const luggageSplit = resolveLuggageSplit(input.luggageDistribution, bikeType)
+  // A hardtail has no shock: its rigid rear triangle takes a bigger dynamic load
+  // while its steeper geometry moves part of the mass onto the front wheel.
+  const isHardtail = isHardtailSetup(input)
+  const frontWeightRatio =
+    profile.frontWeightRatio + (isHardtail ? HARDTEIL_FRONT_WEIGHT_SHIFT : 0)
+  const rearLoadFactor = isHardtail ? HARDTEIL_REAR_LOAD_FACTOR : NEUTRAL_COEFFICIENT
 
   return {
-    frontKg: riderAndBikeKg * profile.frontWeightRatio + luggageKg * luggageSplit.front,
-    rearKg: riderAndBikeKg * (1 - profile.frontWeightRatio) + luggageKg * luggageSplit.rear,
+    frontKg: riderAndBikeKg * frontWeightRatio + luggageKg * luggageSplit.front,
+    rearKg:
+      (riderAndBikeKg * (1 - frontWeightRatio) + luggageKg * luggageSplit.rear) * rearLoadFactor,
   }
+}
+
+/**
+ * Whether the setup rides a hardtail.
+ *
+ * Only the four MTB disciplines have a frame choice, and only an explicit
+ * `'hardtail'` receives the rigid-rear correction: a full-suspension frame, a
+ * non-MTB bike and a missing value are all the calibrated full-suspension
+ * baseline.
+ */
+function isHardtailSetup(input: CalculationInput): boolean {
+  return input.mtbSuspension === 'hardtail' && isMtbDiscipline(input.bike.bikeType)
 }
 
 /** Unknown or missing distributions fall back to the discipline's default. */
