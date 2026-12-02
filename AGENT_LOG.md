@@ -44,3 +44,8 @@
 - Summary: тот же `/api/webhook` теперь ведёт и обратную связь — `/start` с клавиатурой (калькулятор + «🛠 Сообщить о баге / Идея»), `/feedback` / `/start feedback` / callback `start_feedback` с `force_reply`, пересылка `sendMessage`-заголовка `[UID:<id>]` + `copyMessage` на новую переменную Vercel `ADMIN_CHAT_ID` (опционально `WEB_APP_URL`) и ответ разработчика одним reply; без `ADMIN_CHAT_ID` поток молчит, Stars-ветки (`createInvoiceLink`, `pre_checkout_query`, `successful_payment`) не изменены, футер мини-приложения получил ссылку `t.me/BikeTPCbot?start=feedback`, а `vite.config.ts` отдаёт `base: '/'` только на Vercel (`VERCEL=1`) и сохраняет `'./'` для GitHub Pages.
 - Build: ok (`npm test` 98/98, lint 0 ошибок / 0 предупреждений на 34 файлах, `tsc -b` + `vite build` 39 модулей).
 
+## 2026-12-02 — v2.0 Step 13: Remove Redundant Bot Handle Captions from UI
+- Files: изменены `src/components/ResultDisplay.tsx`, `AGENT_LOG.md`.
+- Summary: убрана видимая подпись «Посчитано в @BikeTPCbot» под кнопкой «Скопировать для чата» (текст диджеста в `@/core/shareSummary` и его тесты не тронуты), отдельного футер-хэндла в `App.tsx` уже не было — внизу осталась только ссылка «Нашли баг или есть идея? Написать в бот».
+- Build: ok (`npm.cmd test` 98/98, lint 0 ошибок / 0 предупреждений на 34 файлах, `tsc -b` + `vite build` 39 модулей).
+

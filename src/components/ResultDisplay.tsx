@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import StarsSupportCard from '@/components/StarsSupportCard'
 import { effectiveMaximumPressureBar } from '@/core/calculator'
 import { resolveProSettings } from '@/core/inputState'
-import { CALCULATION_SIGNATURE, formatCalculationSummary } from '@/core/shareSummary'
+import { formatCalculationSummary } from '@/core/shareSummary'
 import { copyTextToClipboard, triggerHapticNotification } from '@/telegram/webApp'
 import type { CalculationInput, PressureResult, PressureUnit } from '@/types/calculator'
 
@@ -10,9 +10,8 @@ import type { CalculationInput, PressureResult, PressureUnit } from '@/types/cal
  * Result panel: front and rear pressure, the BAR ⇄ PSI toggle, the contextual
  * Pro-mode callouts (temperature compensation, the ride priority, ETRTO hookless
  * limit, per-width pressure ceiling), the effective inflated width of the two
- * wheels, the "Скопировать для чата" share button and
- * the `"Посчитано в @BikeTPCbot"` signature, followed by the Telegram Stars
- * support block (`@/components/StarsSupportCard`).
+ * wheels and the "Скопировать для чата" share button, followed by the Telegram
+ * Stars support block (`@/components/StarsSupportCard`).
  *
  * Presentational only — no calculation, no persistence: every number and flag
  * comes from `@/core/calculator` through `result`, and the shared text from
@@ -175,7 +174,6 @@ export default function ResultDisplay({ result, unit, input, onToggleUnit }: Res
       >
         <span aria-live="polite">{COPY_BUTTON_LABELS[copyState]}</span>
       </button>
-      <p className="text-center text-xs text-app-muted">{CALCULATION_SIGNATURE}</p>
       <StarsSupportCard />
     </section>
   )
