@@ -107,8 +107,9 @@ interface WidthCurveAnchor {
  *
  * - road / narrow (18–30 mm): steep, 25 mm keeps ~6.0 bar with tubes;
  * - classic gravel / city (30–45 mm): 40 mm tubeless lands on ~2.3 bar;
- * - wide gravel & MTB (45–65 mm): flat plateau, 47 mm ≈ 2.1 bar and
- *   61 mm ≈ 1.7 bar on tarmac (~1.4 bar on a trail) instead of collapsing;
+ * - wide gravel & MTB (45–65 mm): a smooth, gently flattening plateau that
+ *   never cliffs — 47 mm ≈ 2.2 bar, 55 mm ≈ 2.0 bar and 61 mm ≈ 1.8 bar on
+ *   tarmac (~1.5 bar on a trail) instead of collapsing on wide casings;
  * - MTB plus (65–87 mm): 3.5" (89 mm) ≈ 0.9 bar on a trail;
  * - fatbike (87–135 mm): 4.8" (120 mm) on snow ≈ 0.46 bar.
  *
@@ -122,10 +123,10 @@ const WIDTH_CURVE_ANCHORS: readonly WidthCurveAnchor[] = [
   { widthMm: 36, factor: 0.6 },
   { widthMm: 40, factor: 0.49 },
   { widthMm: 44, factor: 0.478 },
-  { widthMm: 47, factor: 0.458 },
-  { widthMm: 53, factor: 0.316 },
-  { widthMm: 62, factor: 0.3105 },
-  { widthMm: 76, factor: 0.25 },
+  { widthMm: 47, factor: 0.472 },
+  { widthMm: 53, factor: 0.365 },
+  { widthMm: 62, factor: 0.335 },
+  { widthMm: 76, factor: 0.255 },
   { widthMm: 87, factor: 0.19 },
   { widthMm: 100, factor: 0.13 },
   { widthMm: 120, factor: 0.08 },
@@ -285,7 +286,9 @@ const TUBE_TYPE_COEFFICIENTS: Record<TubeType, number> = {
 
 const SURFACE_COEFFICIENTS: Record<SurfaceType, number> = {
   dry_asphalt: 1,
-  wet_asphalt: 0.95,
+  // Wet tarmac loses grip, not air volume: a wide, low-pressure casing only
+  // gives away a few percent, so the adjustment is a realistic −3 %.
+  wet_asphalt: 0.97,
   gravel: 0.85,
   roots: 0.75,
   tarmac: 1,
@@ -306,11 +309,11 @@ const SURFACE_COEFFICIENTS: Record<SurfaceType, number> = {
  * dirt run far higher pressure on 20" wheels (44 mm race BMX ≈ 5.1 bar front /
  * 6.2 bar rear, 60 mm park BMX ≈ 3.8 / 4.6 bar) than the same tire width on a
  * MTB — their reinforced casings are rated ~7.5 bar, see
- * `DISCIPLINE_PRESSURE_BOUNDS`. Cross-country is the
- * firmest MTB preset because it is the app's everyday trail baseline: a 55–61 mm
- * casing has to stay supportive (≈1.5–1.7 bar front on a forest path) instead of
- * squirming under the rider, while `mtb_trail`, `mtb_enduro` and `mtb_dh` trade
- * pressure for grip, cornering bite and impact absorption, in that order. A city
+ * `DISCIPLINE_PRESSURE_BOUNDS`. Cross-country is the app's everyday trail
+ * baseline and sits within a few percent of `mtb_trail` (0.98 vs 1.00): the same
+ * 55 mm casing on tarmac must not swing by more than ~4 % just because the frame
+ * label changed, while `mtb_enduro` and `mtb_dh` trade pressure for grip,
+ * cornering bite and impact absorption, in that order. A city
  * bike is the opposite of the MTB family: it runs its narrow 32–55 mm casings
  * hard against pinch flats and kerbs. A cargo bike is the other extreme: 20"
  * wheels under up to 200 kg rider + 150 kg cargo, where the load is already
@@ -323,7 +326,7 @@ const BIKE_TYPE_COEFFICIENTS: Record<BikeType, number> = {
   track: 1.04,
   gravel: 0.94,
   cyclocross: 0.96,
-  mtb_xc: 1.02,
+  mtb_xc: 0.98,
   mtb_trail: 1,
   mtb_enduro: 0.95,
   mtb_dh: 0.9,

@@ -9,9 +9,9 @@ import type { CalculationInput, PressureResult, PressureUnit } from '@/types/cal
 /**
  * Result panel: front and rear pressure, the BAR ⇄ PSI toggle, the contextual
  * Pro-mode callouts (temperature compensation, the ride priority, ETRTO hookless
- * limit, per-width pressure ceiling), the "Скопировать расчёт" share button and
- * the `"расчитано в боте"` signature, followed by the Telegram Stars support
- * block (`@/components/StarsSupportCard`).
+ * limit, per-width pressure ceiling), the "Скопировать для чата" share button and
+ * the `"Посчитано в @BikeTPCbot"` signature, followed by the Telegram Stars
+ * support block (`@/components/StarsSupportCard`).
  *
  * Presentational only — no calculation, no persistence: every number and flag
  * comes from `@/core/calculator` through `result`, and the shared text from
@@ -63,7 +63,7 @@ interface CopyFeedback {
 const COPY_FEEDBACK_MS = 2000
 
 const COPY_BUTTON_LABELS: Record<CopyState, string> = {
-  idle: 'Скопировать расчёт',
+  idle: 'Скопировать для чата',
   copied: 'Скопировано ✓',
   failed: 'Не удалось скопировать',
 }

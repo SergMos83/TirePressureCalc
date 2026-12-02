@@ -1,73 +1,39 @@
-# Task 8: Telegram Stars Donation UI & Serverless Invoice Handler
+# TASK.md — Step 12: Calibrate Width Curve Anchors (47–76 mm) & Wet Asphalt Coefficient
 
 ## Goal
-Add a clean, non-intrusive **Telegram Stars (`XTR`)** support block below the calculation results with cycling-themed preset star tiers (**1 ⭐️**, **26 ⭐️**, **29 ⭐️**) and graceful fallback/error handling when the backend invoice service is not yet configured or unreachable. Include a lightweight serverless handler template ready for free deployment (Cloudflare Workers / Vercel).
+Fix under-inflated tire pressures on wide gravel and MTB tires (50–65 mm) on dry and wet tarmac without breaking narrow road, BMX, cargo, or fatbike benchmarks.
 
-## Requirements
+## Root Cause
+In `src/core/calculator.ts`, `WIDTH_CURVE_ANCHORS` has an artificial cliff between `47 mm` (`0.458`) and `53 mm` (`0.316`) (−31% drop over 6 mm), followed by an almost flat segment to `62 mm` (`0.3105`). Combined with `wet_asphalt: 0.95`, a 55 mm MTB XC setup at 71 kg drops to `1.4 / 1.6 bar` instead of `1.6–1.8 bar`.
 
-### 1. Stars Payment Service (`src/services/stars.ts`)
-- Read `import.meta.env.VITE_STARS_API_URL` (optional string).
-- Export `requestStarsInvoice(amountStars: number, initData?: string): Promise<string>`:
-  - Validate `amountStars` is an integer between `1` and `2500`.
-  - If `VITE_STARS_API_URL` is empty/missing, throw a typed user-friendly error (`STARS_NOT_CONFIGURED`).
-  - Perform a `POST` request to `${VITE_STARS_API_URL}/create-invoice` with a timeout (`8000 ms` via `AbortController`) sending `{ amount: amountStars, initData }`.
-  - Expect `{ invoiceUrl: string }` in JSON response; throw a typed error on network failure or non-2xx status.
-- Export `openStarsDonation(amountStars: number)`:
-  - Check if running inside Telegram WebApp (`window.Telegram?.WebApp?.openInvoice`). If opened in a plain browser outside Telegram, return a clear status (`'outside_telegram'`).
-  - Call `requestStarsInvoice`, then open `WebApp.openInvoice(invoiceUrl, callback)` and resolve with `'paid' | 'cancelled' | 'failed' | 'pending'`.
+## Required Changes
 
-### 2. UI Component (`src/components/StarsSupportCard.tsx` & `src/components/ResultDisplay.tsx`)
-- Render a compact, tasteful support block at the bottom of `ResultDisplay.tsx` (below the `"расчитано в боте"` signature):
-  - Title/subtitle: **«Поддержать развитие калькулятора»**
-  - Three cycling-themed preset buttons: **1 ⭐️**, **26 ⭐️**, **29 ⭐️**, plus a toggleable custom-amount input (`1–2500`) with placeholder `"20, 32 или 700"`.
-  - Loading state on the clicked button (`disabled` while requesting invoice so double-clicks don't fire duplicate requests).
-  - Graceful inline status banner (never `alert()` or unhandled promise rejections):
-    - When `VITE_STARS_API_URL` is missing: show a calm neutral note (*«Оплата звёздами скоро заработает — спасибо за интерес!»*).
-    - When network/server fails: show a soft retryable note (*«Сервис оплаты временно недоступен. Попробуйте позже»*).
-    - When opened outside Telegram: show (*«Откройте мини-приложение в Telegram, чтобы отправить звёзды»*).
-    - When `'paid'`: show a celebratory thank-you banner (*«Спасибо за поддержку проекта! ⭐️»*).
+### 1. `src/core/calculator.ts` — Smooth `WIDTH_CURVE_ANCHORS` (47–76 mm)
+Update only the 47–76 mm anchors so the curve decreases smoothly and monotonically (keep all other anchors unchanged):
+- `47`: `0.472` (was `0.458`)
+- `53`: `0.365` (was `0.316`)
+- `62`: `0.335` (was `0.3105`)
+- `76`: `0.255` (was `0.25`)
 
-### 3. Serverless Invoice & Webhook Template (`server/stars-worker.ts` + `server/README.md`)
-- Create a standalone, zero-dependency TypeScript handler compatible with **Cloudflare Workers** / **Vercel Edge** (kept outside `src/` so frontend `tsc -b` and `vite build` stay untouched):
-  - `POST /create-invoice`: reads `BOT_TOKEN` from environment secrets, calls `https://telegram.org{BOT_TOKEN}/createInvoiceLink` with `currency: "XTR"`, `provider_token: ""`, `prices: [{ label: "Поддержка калькулятора", amount }]`, returns `{ invoiceUrl }` with proper CORS headers.
-  - `POST /webhook`: handles Telegram `pre_checkout_query` updates by immediately calling `answerPreCheckoutQuery` with `ok: true` (must respond within 10s).
-  - Add `server/README.md` with short step-by-step deploy instructions (setting `BOT_TOKEN` secret via dashboard/CLI, never committing tokens).
+### 2. `src/core/calculator.ts` — Refine `SURFACE_COEFFICIENTS` & `BIKE_TYPE_COEFFICIENTS`
+- Set `wet_asphalt: 0.97` (was `0.95`) so wet tarmac applies a realistic −3% adjustment instead of −5% on wide casings.
+- Keep `gravel: 0.94` and set `mtb_xc: 0.98` (was `1.02`) so identical 55 mm tires on tarmac stay within ~4% across Gravel and MTB XC instead of diverging artificially by frame label.
+- Do NOT touch UI components, storage schemas, or other discipline coefficients (`bmx_*`, `cargo`, `fat`, `road`, etc.).
 
-### 4. Tests & Validation (`src/core/__tests__/stars.test.ts`, `AGENT_LOG.md`)
-- Add unit tests for `src/services/stars.ts` verifying:
-  - Missing `VITE_STARS_API_URL` cleanly throws `STARS_NOT_CONFIGURED`.
-  - Invalid amounts (`0`, `-5`, `3000`, `NaN`) are rejected before any network call.
-  - Valid mock response returns `invoiceUrl`, and HTTP 500 / timeout throws a clean handled error.
-- Run `npm.cmd test`, `npm.cmd run lint`, and `npm.cmd run build` (must pass with 0 errors/warnings) and log Step 8 in `AGENT_LOG.md`.
+### 3. `src/core/__tests__/calculator.test.ts` — Update & Add Golden Master Tests
+- Adjust existing `expectBetween` ranges where the smoothed 53–62 mm curve raises wide-tire tarmac/trail outputs slightly:
+  - 55 mm Gravel/XC tarmac (`93 kg`): `1.75–2.05 bar` front / `1.95–2.25 bar` rear; rough gravel: `1.45–1.75 bar` front / `1.65–1.95 bar` rear.
+  - 61 mm MTB tarmac (`83 kg`): `1.70–1.95 bar` front / `1.90–2.15 bar` rear; trail: `1.40–1.65 bar` front / `1.60–1.85 bar` rear.
+  - BMX Park (`60 mm`, `85 kg`): `3.6–4.5 bar` front / `4.5–5.7 bar` rear.
+- Add new Golden Master test cases:
+  1. **MTB XC 55 mm on Wet & Dry Tarmac (`61 kg` rider + `10 kg` bike, tubeless, 29"):**
+     - `wet_asphalt`: `1.55–1.75 bar` front / `1.75–1.95 bar` rear.
+     - `dry_asphalt`: `1.60–1.85 bar` front / `1.80–2.05 bar` rear.
+     - Parity check: `gravel` vs `mtb_xc` on the same 55 mm tire on `dry_asphalt` diverges by `<= 10%`.
+  2. **MTB Trail 61 mm on Dry Tarmac (`71.5 kg` rider + `9.5 kg` bike + `2 kg` gear, tubeless, 29"):** `1.70–1.90 bar` front / `1.90–2.10 bar` rear.
+  3. **Width Curve Monotonicity & No-Cliff Check (`47 mm > 53 mm > 62 mm > 76 mm`):** verify strictly decreasing pressure with `< 30%` drop between 47 mm and 53 mm.
 
-## Task 9: Vercel Edge Route Adapters (`api/create-invoice.ts` + `api/webhook.ts`)
-
-### Goal
-Make `https://tire-pressure-calc.vercel.app/api/create-invoice` and
-`https://tire-pressure-calc.vercel.app/api/webhook` work out of the box on
-Vercel by reusing `server/stars-worker.ts` instead of duplicating any logic.
-
-### Requirements
-- `api/create-invoice.ts` — Web-standard `POST` / `OPTIONS` handler delegating
-  to `handleStarsRequest()` with `process.env.BOT_TOKEN`.
-- `api/webhook.ts` — Web-standard `POST` handler delegating Telegram
-  `pre_checkout_query` updates to `handleStarsRequest()` with
-  `process.env.BOT_TOKEN`.
-- Keep the frontend bundle untouched: the new files stay outside `src/` and are
-  type-checked by a dedicated `tsconfig.api.json` project referenced from the
-  root `tsconfig.json` (`tsc -b`), so `vite build` ships exactly the same
-  modules as before.
-- `npm.cmd test`, `npm.cmd run lint`, and `npm.cmd run build` must stay 100 %
-  green, then commit and push.
-
-### Implementation notes
-- `export const config = { runtime: 'edge' }` is Vercel's documented Edge
-  switch; a default export mirroring the documented edge signature is kept next
-  to the named method handlers, so the route works with either resolution
-  strategy.
-- `ALLOWED_ORIGIN` is forwarded as well, so CORS can be pinned from the Vercel
-  dashboard without a code change.
-- `BOT_TOKEN` is read per request; when it is missing the handler answers
-  `500 { "ok": false, "error": "BOT_TOKEN is not configured" }`.
-- `server/README.md` documents the two routes and the env-var deployment steps.
-
+## Acceptance Criteria
+1. `npm test`, `npm run lint`, and `npm run build` pass with zero errors and zero warnings.
+2. `src/core/` remains 100% pure TypeScript (no React, DOM, or Telegram SDK imports, no `any`).
+3. Append **Step 12** summary and benchmark numbers to `AGENT_LOG.md`.

@@ -57,7 +57,9 @@ import type {
  * on 20"), their floors and the automatic wheel diameters (700c, 29", 26", 20"
  * and the 16" folding wheel). Stage 7.4 added the Pro-mode ride priority toggle
  * (`comfort` 0.93× / `balance` 1.00× / `speed` 1.07×, the last one bypassing the
- * carbon-rim discount on dry tarmac). The 20 scenarios below pin the result of
+ * carbon-rim discount on dry tarmac). Step 12 smoothed the 47–76 mm anchors (no
+ * more −31 % cliff between 47 and 53 mm), softened wet tarmac to −3 % and put
+ * cross-country within 4 % of gravel on the same casing. The 23 scenarios below pin the result of
  * every width class (road ≤30 mm, gravel 30–60 mm, MTB up to 3.5", city, BMX,
  * cargo, folding, fat) to the SRAM / Wolf Tooth / SILCA windows.
  */
@@ -210,24 +212,31 @@ describe('Golden Master: multi-range pressure calibration', () => {
 
     const gravelTarmac = run('gravel', 'tarmac')
     const gravelRough = run('gravel', 'gravel_rough')
-    expectBetween(gravelTarmac.front.bar, 1.65, 1.9, 'gravel tarmac front')
-    expectBetween(gravelTarmac.rear.bar, 1.85, 2.1, 'gravel tarmac rear')
-    expectBetween(gravelRough.front.bar, 1.35, 1.55, 'gravel rough front')
-    expectBetween(gravelRough.rear.bar, 1.55, 1.75, 'gravel rough rear')
+    expectBetween(gravelTarmac.front.bar, 1.95, 2.2, 'gravel tarmac front')
+    expectBetween(gravelTarmac.rear.bar, 2.15, 2.4, 'gravel tarmac rear')
+    expectBetween(gravelRough.front.bar, 1.6, 1.8, 'gravel rough front')
+    expectBetween(gravelRough.rear.bar, 1.8, 2.0, 'gravel rough rear')
 
-    // Step 7.2: XC is the firm MTB baseline, so it sits ~8 % above gravel on the
-    // very same tire + rim combination (1.02 vs 0.94 discipline multipliers).
+    // Step 12: XC and gravel now differ by ~4 % (0.98 vs 0.94) on the very same
+    // tire + rim combination instead of diverging by 8 % by frame label alone.
     const xcTarmac = run('mtb_xc', 'tarmac')
     const xcRough = run('mtb_xc', 'gravel_rough')
-    expectBetween(xcTarmac.front.bar, 1.9, 2.15, 'xc tarmac front')
-    expectBetween(xcTarmac.rear.bar, 2.1, 2.35, 'xc tarmac rear')
-    expectBetween(xcRough.front.bar, 1.5, 1.7, 'xc rough front')
-    expectBetween(xcRough.rear.bar, 1.7, 1.9, 'xc rough rear')
+    expectBetween(xcTarmac.front.bar, 2.05, 2.3, 'xc tarmac front')
+    expectBetween(xcTarmac.rear.bar, 2.25, 2.5, 'xc tarmac rear')
+    expectBetween(xcRough.front.bar, 1.7, 1.9, 'xc rough front')
+    expectBetween(xcRough.rear.bar, 1.9, 2.1, 'xc rough rear')
 
     // Tire + rim still define the baseline: only the discipline multiplier moves.
     assert.ok(xcTarmac.front.bar > gravelTarmac.front.bar, 'XC rides firmer than gravel')
     assert.ok(xcRough.rear.bar > gravelRough.rear.bar, 'and firmer on rough ground too')
     assert.ok(xcTarmac.rear.bar > xcTarmac.front.bar, 'the rear wheel carries more load')
+
+    // Step 12 parity: the discipline label must not swing a wide casing by >10 %.
+    const parityRatio = xcTarmac.front.bar / gravelTarmac.front.bar
+    assert.ok(
+      parityRatio <= 1.1,
+      `gravel and XC must stay within 10 % on the same 55 mm tire, got ${parityRatio}`,
+    )
   })
 
   test('6. Standard MTB (XC) 61 mm / 2.4", 83 kg (71.5 + 9.5 + 2), tubeless, 29"', () => {
@@ -250,22 +259,29 @@ describe('Golden Master: multi-range pressure calibration', () => {
     expectBetween(forest.rear.bar, 1.7, 1.95, 'forest rear')
 
     const tarmac = calculate(buildSetup('tarmac'))
-    expectBetween(tarmac.front.bar, 1.6, 1.85, 'tarmac front')
-    expectBetween(tarmac.rear.bar, 1.8, 2.05, 'tarmac rear')
+    expectBetween(tarmac.front.bar, 1.7, 1.95, 'tarmac front')
+    expectBetween(tarmac.rear.bar, 1.9, 2.15, 'tarmac rear')
 
     // Rough/trail riding still drops the pressure, but no longer onto the floor.
     const rough = calculate(buildSetup('mtb_trail'))
-    expectBetween(rough.front.bar, 1.3, 1.5, 'rough front')
-    expectBetween(rough.rear.bar, 1.5, 1.7, 'rough rear')
+    expectBetween(rough.front.bar, 1.4, 1.65, 'rough front')
+    expectBetween(rough.rear.bar, 1.6, 1.85, 'rough rear')
     assert.ok(
       rough.front.bar > MIN_STANDARD_PRESSURE_BAR,
       'a 61 mm trail casing must not hit the 1.1 bar floor',
     )
 
     assert.ok(dirt.rear.bar > dirt.front.bar, 'the front/rear delta stays clear')
-    assert.ok(dirt.front.bar > rough.front.bar, 'an XC rider on a dirt path is firmer than on trail')
+    // A dirt path (0.85) is still firmer than a trail (0.82), though a single
+    // 0.1 bar rounding step can tie the two wide casings.
+    assert.ok(
+      dirt.front.bar >= rough.front.bar,
+      'an XC rider on a dirt path is never softer than on trail',
+    )
 
-    // Pro presets stay available with proportionally lower pressure.
+    // Pro presets stay available with proportionally lower pressure. XC and trail
+    // now share the top of the ladder (0.98 vs 1.00), so their rounded results
+    // may tie.
     const ladder = (['mtb_xc', 'mtb_trail', 'mtb_enduro', 'mtb_dh'] as BikeType[]).map(
       (bikeType) => calculate(buildSetup('mtb_trail', bikeType)),
     )
@@ -277,7 +293,7 @@ describe('Golden Master: multi-range pressure calibration', () => {
     }
     assert.ok(
       ladder[0].front.bar > ladder[ladder.length - 1].front.bar,
-      'XC is the firmest MTB preset and DH the softest',
+      'XC sits at the top of the MTB ladder and DH at the bottom',
     )
   })
 
@@ -305,7 +321,19 @@ describe('Golden Master: multi-range pressure calibration', () => {
       surface: 'mtb_trail',
       frontWheel: { tireWidthMm: 70, tubeType: 'tubeless', diameter: '29', rimInnerWidthMm: 30 },
     })
-    assert.equal(lightPlus.front.bar, MIN_PLUS_PRESSURE_BAR)
+    expectBetween(lightPlus.front.bar, MIN_PLUS_PRESSURE_BAR, 0.85, 'light plus front')
+    assert.ok(
+      lightPlus.front.bar < MIN_STANDARD_PRESSURE_BAR,
+      'a plus casing is never pushed up to the 1.1 bar standard floor',
+    )
+    const lightestPlus = calculate({
+      bikeType: 'mtb_trail',
+      riderWeightKg: 30,
+      bikeWeightKg: 9,
+      surface: 'mtb_trail',
+      frontWheel: { tireWidthMm: 70, tubeType: 'tubeless', diameter: '29', rimInnerWidthMm: 30 },
+    })
+    assert.equal(lightestPlus.front.bar, MIN_PLUS_PRESSURE_BAR, 'the plus floor holds the lightest rider')
     assert.equal(minimumPressureBar(70), MIN_PLUS_PRESSURE_BAR)
     assert.equal(minimumPressureBar(PLUS_TIRE_MIN_WIDTH_MM - 1), MIN_STANDARD_PRESSURE_BAR)
     assert.equal(minimumPressureBar(FAT_TIRE_MIN_WIDTH_MM), MIN_FAT_PRESSURE_BAR)
@@ -424,8 +452,8 @@ describe('Golden Master: multi-range pressure calibration', () => {
     // per-width capacity of an ordinary casing allows.
     expectBetween(race.front.bar, 4.6, 5.5, 'bmx_race front')
     expectBetween(race.rear.bar, 5.8, 6.6, 'bmx_race rear')
-    expectBetween(park.front.bar, 3.3, 4.2, 'bmx_park front')
-    expectBetween(park.rear.bar, 4.4, 5.8, 'bmx_park rear')
+    expectBetween(park.front.bar, 3.6, 4.5, 'bmx_park front')
+    expectBetween(park.rear.bar, 4.5, 5.7, 'bmx_park rear')
     assert.ok(race.front.bar > park.front.bar, 'the narrow race slick runs harder')
     assert.ok(race.rear.bar > park.rear.bar, 'and so does its rear wheel')
 
@@ -713,7 +741,7 @@ describe('Golden Master: multi-range pressure calibration', () => {
     assert.equal(road.maxWidthCeilingApplied, false)
   })
 
-  test('18. Shareable summary ends with the "расчитано в боте" signature', () => {
+  test('18. Shareable summary ends with the "Посчитано в @BikeTPCbot" signature', () => {
     const input = buildInput({
       bikeType: 'mtb_xc',
       riderWeightKg: 78,
@@ -724,9 +752,10 @@ describe('Golden Master: multi-range pressure calibration', () => {
     const summary = formatCalculationSummary(input, calculateTirePressure(input))
     const lines = summary.split('\n')
 
-    assert.equal(CALCULATION_SIGNATURE, 'расчитано в боте')
-    assert.equal(lines[lines.length - 1], 'расчитано в боте', 'the signature closes the block')
-    assert.ok(summary.includes('расчитано в боте'))
+    assert.equal(CALCULATION_SIGNATURE, 'Посчитано в @BikeTPCbot')
+    assert.equal(lines[lines.length - 1], 'Посчитано в @BikeTPCbot', 'the signature closes the block')
+    assert.ok(summary.includes('@BikeTPCbot'))
+    assert.ok(!summary.includes('http'), 'no URL prefix, so Telegram shows no link preview')
     assert.ok(summary.endsWith(CALCULATION_SIGNATURE))
     assert.ok(lines.every((line) => line.length > 0), 'the shared text has no blank lines')
   })
@@ -1149,13 +1178,114 @@ describe('Golden Master: multi-range pressure calibration', () => {
 
     for (const digest of [balanceDigest, comfortDigest, speedDigest]) {
       const lines = digest.split('\n')
-      assert.equal(CALCULATION_SIGNATURE, 'расчитано в боте')
+      assert.equal(CALCULATION_SIGNATURE, 'Посчитано в @BikeTPCbot')
       assert.equal(
         lines[lines.length - 1],
         CALCULATION_SIGNATURE,
         'the signature stays the exact final line',
       )
     }
+  })
+
+  test('21. MTB XC 55 mm on wet vs dry tarmac (61 + 10 kg, tubeless, 29")', () => {
+    const buildSetup = (surface: SurfaceType, bikeType: BikeType = 'mtb_xc'): SetupOptions => ({
+      bikeType,
+      riderWeightKg: 61,
+      bikeWeightKg: 10,
+      surface,
+      frontWheel: { tireWidthMm: 55, tubeType: 'tubeless', diameter: '29' },
+    })
+
+    const wet = calculate(buildSetup('wet_asphalt'))
+    expectBetween(wet.front.bar, 1.55, 1.75, 'wet front')
+    expectBetween(wet.rear.bar, 1.75, 1.95, 'wet rear')
+
+    const dry = calculate(buildSetup('dry_asphalt'))
+    expectBetween(dry.front.bar, 1.6, 1.85, 'dry front')
+    expectBetween(dry.rear.bar, 1.8, 2.05, 'dry rear')
+
+    // Step 12: wet tarmac is a realistic −3 % adjustment, not the old −5 %.
+    assert.ok(dry.front.bar > wet.front.bar, 'wet tarmac runs softer than dry tarmac')
+    assert.ok(dry.rear.bar > wet.rear.bar)
+    const wetRatio = wet.front.bar / dry.front.bar
+    assert.ok(
+      wetRatio >= 0.9 && wetRatio < 1,
+      `wet asphalt must stay within a few percent of dry, got ${wetRatio}`,
+    )
+
+    // Parity: on the very same 55 mm casing the frame label (gravel vs XC) may
+    // only move the pressure by a few percent, not by a class.
+    const gravel = calculate(buildSetup('dry_asphalt', 'gravel'))
+    expectBetween(gravel.front.bar, 1.55, 1.8, 'gravel dry front')
+    expectBetween(gravel.rear.bar, 1.75, 2.0, 'gravel dry rear')
+    const frontParity = dry.front.bar / gravel.front.bar
+    const rearParity = dry.rear.bar / gravel.rear.bar
+    assert.ok(
+      frontParity >= 1 && frontParity <= 1.1,
+      `gravel vs XC front must diverge by <= 10 %, got ${frontParity}`,
+    )
+    assert.ok(
+      rearParity >= 1 && rearParity <= 1.1,
+      `gravel vs XC rear must diverge by <= 10 %, got ${rearParity}`,
+    )
+  })
+
+  test('22. MTB Trail 61 mm on dry tarmac (71.5 + 9.5 + 2 kg, tubeless, 29")', () => {
+    const result = calculate({
+      bikeType: 'mtb_trail',
+      riderWeightKg: 71.5,
+      bikeWeightKg: 9.5,
+      gearWeightKg: 2,
+      surface: 'dry_asphalt',
+      frontWheel: { tireWidthMm: 61, tubeType: 'tubeless', diameter: '29', rimInnerWidthMm: 30 },
+    })
+
+    expectBetween(result.front.bar, 1.7, 1.9, 'front')
+    expectBetween(result.rear.bar, 1.9, 2.1, 'rear')
+    assert.ok(result.rear.bar > result.front.bar, 'the rear wheel carries more load')
+    assert.ok(
+      result.front.bar > MIN_STANDARD_PRESSURE_BAR,
+      'a 61 mm casing stays off the 1.1 bar floor',
+    )
+    // 1.8 / 2.1 bar is well inside the 3.8 bar capacity of a 61 mm casing.
+    assert.equal(result.maxWidthCeilingApplied, false, 'no width clamp on a supported pressure')
+  })
+
+  test('23. Width curve 47 → 53 → 62 → 76 mm: monotone, no cliff', () => {
+    const atWidth = (tireWidthMm: number): PressureResult =>
+      calculate({
+        bikeType: 'mtb_xc',
+        riderWeightKg: 85,
+        surface: 'dry_asphalt',
+        frontWheel: {
+          tireWidthMm,
+          tubeType: 'tubeless',
+          diameter: '29',
+          // Neutral rim for every width, so the air chamber equals the casing.
+          rimInnerWidthMm: Math.round(tireWidthMm * 0.6 * 10) / 10,
+        },
+      })
+
+    const widths = [47, 53, 62, 76] as const
+    const pressures = widths.map((widthMm) => atWidth(widthMm).front.bar)
+
+    for (let index = 1; index < pressures.length; index += 1) {
+      assert.ok(
+        pressures[index - 1] > pressures[index],
+        `${widths[index - 1]} mm (${pressures[index - 1]} bar) must be firmer than ${widths[index]} mm (${pressures[index]} bar)`,
+      )
+    }
+
+    // The old anchors dropped 31 % in the first 6 mm; the smoothed curve must not.
+    const drop47To53 = (pressures[0] - pressures[1]) / pressures[0]
+    assert.ok(
+      drop47To53 < 0.3,
+      `the 47 → 53 mm step must stay under 30 %, got ${(drop47To53 * 100).toFixed(1)} %`,
+    )
+    assert.ok(
+      pressures[pressures.length - 1] > MIN_STANDARD_PRESSURE_BAR,
+      'even a 76 mm casing stays above the 1.1 bar floor at 85 kg',
+    )
   })
 })
 

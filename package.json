@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "lint": "oxlint",
-    "test": "node --import ./scripts/register-ts-tests.mjs --disable-warning=ExperimentalWarning --test src/core/__tests__",
+    "test": "node --import ./scripts/register-ts-tests.mjs --disable-warning=ExperimentalWarning --test src/core/__tests__/*.test.ts",
     "preview": "vite preview"
   },
   "dependencies": {

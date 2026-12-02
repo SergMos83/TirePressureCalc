@@ -35,11 +35,13 @@ import type {
 /**
  * Signature closing every shared calculation.
  *
- * It is the exact, unstyled line `"расчитано в боте"` — no emoji, no trailing
- * punctuation — so the digest always states where the numbers come from and the
- * line is easy to assert on.
+ * It is the exact, unstyled line `"Посчитано в @BikeTPCbot"` — no emoji, no
+ * trailing punctuation and, deliberately, no `https://` / `t.me/` prefix: the
+ * bare `@mention` stays clickable in Telegram without triggering a link-preview
+ * card. So the digest always states where the numbers come from and the line is
+ * easy to assert on.
  */
-export const CALCULATION_SIGNATURE = 'расчитано в боте'
+export const CALCULATION_SIGNATURE = 'Посчитано в @BikeTPCbot'
 
 /** Emoji used when a stored preset carries an unknown discipline. */
 const FALLBACK_BIKE_EMOJI = '🚴'
