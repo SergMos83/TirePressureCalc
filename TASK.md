@@ -1,29 +1,26 @@
-## v2.0 Step 1: Industry Reference Dataset & Calibration Benchmark
+## v2.0 Step 2: Torus-Volume & Contact-Patch Physics Core
 
 ### Goal
-Create a standalone, pure-TypeScript reference dataset using verified industry benchmark values (SILCA, SRAM AXS, Wolf Tooth, Frank Berto) and a calibration test suite to measure baseline accuracy of the current v1.0 engine before implementing the v2.0 torus-volume physics core.
+Replace the piecewise `WIDTH_CURVE_ANCHORS` lookup table and discipline pressure multipliers in `src/core/calculator.ts` with a unified physical model based on torus air-chamber geometry, effective tire width on rim, wheel BSD diameter, and bike-specific load distribution. Tighten `referenceBenchmark.test.ts` so all 12 industry benchmark cases pass within their strict `toleranceBar`.
 
-### Requirements
-1. **Create `src/core/referenceDataset.ts`**:
-   - Pure TypeScript (zero React, DOM, or Telegram SDK imports). Use `@/*` imports only.
-   - Export interface `ReferenceBenchmarkCase` with id, description, source, input parameters matching `CalculationInput` (or mapped cleanly to it), `expectedFrontBar`, `expectedRearBar`, and `toleranceBar` (default `0.15` bar for road/gravel, `0.10` bar for MTB/fatbike).
-   - Hardcode these exact 12 verified industry reference cases in `REFERENCE_CASES`:
-     1. `road_race_75`: 75 kg total, 28mm tubeless, 21mm inner rim, 700C, smooth pavement -> Front `4.70`, Rear `5.00` bar
-     2. `road_light_55`: 55 kg total, 28mm tubeless, 21mm inner rim, 700C, smooth pavement -> Front `3.70`, Rear `4.00` bar
-     3. `road_endurance_85`: 85 kg total, 32mm tubeless, 23mm inner rim, 700C, rough/worn pavement -> Front `4.10`, Rear `4.40` bar
-     4. `road_tubed_90`: 90 kg total, 28mm butyl tubed, 19mm inner rim, 700C, smooth pavement -> Front `5.30`, Rear `5.70` bar
-     5. `gravel_race_80`: 80 kg total, 40mm tubeless, 24mm inner rim, 700C, hardpack gravel -> Front `2.30`, Rear `2.50` bar
-     6. `gravel_rough_85`: 85 kg total, 45mm tubeless, 25mm inner rim, 700C, loose/rough gravel -> Front `1.90`, Rear `2.10` bar
-     7. `bikepack_105`: 105 kg total (with rear/frame cargo load), 45mm tubeless, 25mm inner rim, 700C, gravel -> Front `2.30`, Rear `2.70` bar
-     8. `xc_hardtail_78`: 78 kg total, 57mm (2.25") tubeless, 28mm inner rim, 29", dry trail/roots -> Front `1.35`, Rear `1.50` bar
-     9. `trail_full_88`: 88 kg total, 61mm (2.4") tubeless, 30mm inner rim, 29", rocky/roots trail -> Front `1.40`, Rear `1.60` bar
-     10. `enduro_insert_92`: 92 kg total, 63mm (2.5") tubeless with tire inserts, 30mm inner rim, 29", rough trail -> Front `1.30`, Rear `1.50` bar
-     11. `fatbike_snow_90`: 90 kg total, 114mm (4.5") tubeless, 80mm inner rim, 26", soft snow/sand -> Front `0.42`, Rear `0.48` bar
-     12. `city_commute_95`: 95 kg total, 38mm butyl tubed, 19mm inner rim, 700C, mixed city pavement -> Front `3.30`, Rear `3.80` bar
-2. **Create `src/core/__tests__/referenceBenchmark.test.ts`**:
-   - Use Node's native `node:test` and `node:assert/strict`.
-   - Map each `ReferenceBenchmarkCase` to `calculateTirePressure` using `@/core/calculator` and `@/core/defaults`.
-   - Print a concise diagnostic table to stdout (`Case ID | Expected F/R | Actual F/R | Delta F/R`) and overall Mean Absolute Error (MAE) in bar.
-   - Keep `npm test` green by asserting structural invariants (positive finite pressures, rear >= front, within physical min/max bounds) while logging exact MAE so we can tighten assertions to strict tolerance thresholds in Step 2.
-3. **Strict Compliance**:
-   - Follow `.clinerules` strictly (`@/*` path aliases, strict TypeScript without `any`).
+### Architecture & Physics Model Requirements
+1. **Effective Tire Width & Torus Volume Geometry (`src/core/calculator.ts`)**:
+   - Remove `WIDTH_CURVE_ANCHORS` and linear interpolation over width anchors.
+   - Compute ETRTO-aligned reference rim width $W_{\text{ref}}(W_{\text{nom}})$ as a smooth continuous function of nominal tire width (e.g., 19mm at 28mm tire, 23mm at 40mm tire, 29mm at 60mm tire, 80mm at 114mm tire).
+   - Compute effective inflated tire width: $W_{\text{eff}} = W_{\text{nom}} + 0.42 \cdot (W_{\text{rim}} - W_{\text{ref}}(W_{\text{nom}}))$, clamped safely so extreme rim combinations never invert or explode.
+   - Factor in wheel Bead Seat Diameter (`BSD` in mm, e.g., 622mm for 700C/29", 584mm for 650B/27.5", 559mm for 26", 406mm for 20") as a smooth volumetric scaling term $(622 / \text{BSD})^{0.35}$ so smaller-diameter wheels with lower air volume receive proportionally higher base pressure.
+2. **Base Pressure from Wheel Load & Tire Drop Mechanics**:
+   - Compute per-wheel vertical load $L_f, L_r$ (in kg) from rider weight, bike weight, bike discipline static weight split (front/rear ratio), and `luggageDistribution` offsets.
+   - Replace `BIKE_TYPE_COEFFICIENTS` pressure multipliers with explicit discipline physics profiles containing:
+     - `frontWeightRatio` (e.g., `0.45` road race/TT, `0.43` endurance/gravel, `0.41` XC/trail/enduro, `0.38` city/upright)
+     - `chassisImpactFactor` (subtle dynamic load factor: e.g., `1.00` road/rigid baseline, `0.95` full-suspension damping absorption, `1.03` rigid urban curb impact).
+   - Compute base wheel pressure (in bar) from wheel load $L_i$ and effective width $W_{\text{eff}}$ using a calibrated power-law contact-patch equation:
+     $$P_{\text{base}, i} = K \cdot \frac{L_i^{\alpha}}{W_{\text{eff}}^{\beta}} \cdot \left(\frac{622}{\text{BSD}}\right)^{0.35} \cdot f_{\text{chassis}}$$
+     calibrated so all 12 cases in `REFERENCE_CASES` match SILCA, SRAM AXS, and Wolf Tooth targets within `toleranceBar`.
+3. **Volume-Scaled Tubeless & Casing Modifiers**:
+   - Replace flat tubed/tubeless multiplier with a smooth width-dependent transition: on narrow road tires (25–30mm), tubed vs tubeless difference is ~9–11% (due to small air volume and rim-bottoming limits), smoothly scaling to ~15–17% on gravel/MTB tires (40mm+) where pinch-flat elimination dominates.
+   - Preserve all existing v1.0 safety & Pro features: Hookless ETRTO 5.0 bar hard cap, minimum/maximum tire safety clamping, tire inserts (`tubeless_insert`) pressure reduction, TPI casing stiffness adjustment, rim material (`alloy`/`carbon`), surface roughness modifiers, ride goal (`comfort`/`balance`/`speed`), and Gay-Lussac temperature compensation.
+4. **Strict Benchmark & Regression Tests**:
+   - Update `src/core/__tests__/referenceBenchmark.test.ts` to assert that **all 12 cases** in `REFERENCE_CASES` satisfy `Math.abs(actualFront - expectedFront) <= toleranceBar` and `Math.abs(actualRear - expectedRear) <= toleranceBar`, and overall MAE is `< 0.08` bar.
+   - Ensure all 41 existing core unit tests continue to pass (updating any legacy test only if it asserted an outdated v1.0 magic constant rather than physical behavior, documenting why).
+   - Follow `.clinerules` strictly: pure TypeScript in `src/core/`, `@/*` path aliases, no `any`.

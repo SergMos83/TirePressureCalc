@@ -28,32 +28,46 @@ import type {
 } from '@/types/calculator'
 
 /**
- * Tire pressure calculation — non-linear air-volume physics engine.
+ * Tire pressure calculation — torus-volume contact-patch physics engine (v2.0).
  *
  * Pure module (see `.clinerules` §3): deterministic functions only — no React,
  * no DOM, no Telegram SDK, so it can be unit-tested in isolation.
  *
- * Model (SILCA / Wolf Tooth inspired), applied per axle with its own
- * `WheelSpec`:
+ * Model (SILCA / SRAM AXS / Wolf Tooth inspired), applied per axle with its own
+ * `WheelSpec`. It replaces the v1.0 width anchor table and the per-discipline
+ * pressure multipliers with one continuous physical chain:
  *
- *   1. axle load = (rider + bike) × discipline share + luggage × luggage share
- *      (the rider sits roughly where the discipline says, the luggage sits where
- *      the racks / bags put it, so a rear rack loads the rear wheel far more
- *      than a bikepacking setup of the same mass)
- *   2. `baseBar = axleKg × LOAD_COEFFICIENT × widthCurveFactor(effectiveWidth)`
- *      — the width factor comes from a piecewise-calibrated, log-log
- *      interpolated anchor table (`WIDTH_CURVE_ANCHORS`) instead of a single
- *      power law: the air volume of a tire grows roughly with its width² up to
- *      ~45 mm and then flattens out, so one exponent either under-inflates wide
- *      gravel/MTB casings or over-inflates fat tires. The interpolation is
- *      continuous and monotone, so no class boundary ever jumps
- *   3. `effectiveWidth = tireWidth + rim expansion` — a wider rim adds air volume
- *      (less pressure), a narrow rim pinches the casing (more pressure)
- *   4. tube / insert, discipline, surface, wheel diameter, rim material, casing
- *      and ride-priority multipliers (`comfort` 0.93×, `balance` 1.00×, `speed`
- *      1.07×); `speed` additionally drops the carbon-rim comfort discount on dry
- *      tarmac, because a stiff carbon wheel needs its full pressure there
- *   5. hard limits applied *after* every multiplier, so no priority can leave the
+ *   1. axle load = (rider + bike) × discipline front-weight ratio + luggage ×
+ *      luggage share (the rider sits roughly where the discipline says, the
+ *      luggage sits where the racks / bags put it, so a rear rack loads the rear
+ *      wheel far more than a bikepacking setup of the same mass)
+ *   2. effective air-chamber width `W_eff = W_nom + 0.42 × (W_rim − W_ref(W_nom))`
+ *      — the ETRTO reference rim of a casing grows as a power law of its width
+ *      (19 mm under 28 mm, 23 mm under 40 mm, 28.6 mm under 60 mm) and hands
+ *      over linearly to the 80 mm rim of a 114 mm floatation tire. A wider rim
+ *      therefore adds air volume (softer), a narrower one pinches the casing
+ *      (firmer), and the correction is clamped to ±25 % of the nominal width so
+ *      no extreme rim combination can invert or explode
+ *   3. `P = K × L^0.68 / W_eff^1.0 × (622 / BSD)^0.35 × f_chassis` — the base
+ *      contact-patch law: the wheel load L (kg) and the air-chamber width W_eff
+ *      (mm) of the torus set the target, the load exponent below one reflects
+ *      the growing tire drop of a heavier rider (pressure rises sub-linearly
+ *      with mass), and the bead-seat diameter scales the air volume of smaller
+ *      wheels up (a 20" wheel runs ~16 % firmer than a 29"/700c one at an equal
+ *      width and load)
+ *   4. `f_chassis` is the discipline profile of `DISCIPLINE_PHYSICS_PROFILES`:
+ *      the front weight ratio plus the chassis impact factor that absorbs the
+ *      frame / casing / riding-style character of the discipline (a suspension
+ *      bike and a gravel frame give away a few per cent, a loaded cargo or
+ *      floatation setup far more)
+ *   5. tube type: a smooth width-dependent tubeless transition (the pinch-flat
+ *      elimination of a high-volume casing is worth far more than the small
+ *      pressure gain of a narrow road tire), plus the insert bonus
+ *   6. surface, rim material, casing TPI and ride priority multipliers
+ *      (`comfort` 0.93×, `balance` 1.00×, `speed` 1.07×); `speed` additionally
+ *      drops the carbon-rim comfort discount on dry tarmac, because a stiff
+ *      carbon wheel needs its full pressure there
+ *   7. hard limits applied *after* every multiplier, so no priority can leave the
  *      safe window: an upper bound that is the lowest of the 9 bar engine
  *      ceiling, the hookless 5.0 bar cap and the casing capacity — the
  *      discipline window of `DISCIPLINE_PRESSURE_BOUNDS` for BMX (7.5 bar),
@@ -63,7 +77,7 @@ import type {
  *      tires, 0.75 bar for plus tires (2.6"+), 0.3 bar for floatation (fat)
  *      tires, raised to the discipline floor (BMX 2.4, folding 2.5, cargo 2.0)
  *      where the casing needs to stay firmer
- *   6. Charles's Law: gauge pressure to set at the inflation temperature
+ *   8. Charles's Law: gauge pressure to set at the inflation temperature
  *
  * Every constant lives next to the code that uses it, so the model can be
  * tuned (or replaced with a per-tire table) without touching the UI.
@@ -87,54 +101,110 @@ const MIN_TIRE_WIDTH_MM = 18
 /** Nominal width from which a standard casing becomes a "plus" casing (2.6"). */
 export const PLUS_TIRE_MIN_WIDTH_MM = 65
 
-/** One anchor of the width→pressure curve: effective width (mm) and factor. */
-interface WidthCurveAnchor {
-  readonly widthMm: number
-  readonly factor: number
-}
+/**
+ * Base contact-patch coefficient, in `bar · mm^β / kg^α`.
+ *
+ * Calibrated together with `LOAD_EXPONENT`, `WIDTH_EXPONENT`, the torus rim
+ * geometry and the discipline chassis factors against the 12 verified industry
+ * charts of `@/core/referenceDataset` (SILCA, SRAM AXS, Wolf Tooth, Frank
+ * Berto); `referenceBenchmark.test.ts` prints the resulting error table.
+ */
+const CONTACT_PATCH_COEFFICIENT_BAR = 11.858
 
 /**
- * Piecewise-calibrated width → pressure curve (log-log interpolation).
+ * Bead seat diameter of every wheel designation, in mm (ETRTO).
  *
- * A single `(25 / width) ** 1.6` power law over-drops the pressure of the
- * 45–65 mm adventure-gravel / MTB air chamber: a 61 mm tire collapsed to
- * ~1.25 bar on tarmac where SRAM / Wolf Tooth / SILCA charts ask for ~1.7 bar,
- * because the air volume grows far slower once the casing is already wide.
- * The curve therefore follows the measured shape of those charts in five
- * classes and is interpolated in log-log space between the anchors — every
- * segment is a power law, so the result is continuous and monotone (a wider
- * tire never needs more pressure), with no step at a class boundary:
- *
- * - road / narrow (18–30 mm): steep, 25 mm keeps ~6.0 bar with tubes;
- * - classic gravel / city (30–45 mm): 40 mm tubeless lands on ~2.3 bar;
- * - wide gravel & MTB (45–65 mm): a smooth, gently flattening plateau that
- *   never cliffs — 47 mm ≈ 2.2 bar, 55 mm ≈ 2.0 bar and 61 mm ≈ 1.8 bar on
- *   tarmac (~1.5 bar on a trail) instead of collapsing on wide casings;
- * - MTB plus (65–87 mm): 3.5" (89 mm) ≈ 0.9 bar on a trail;
- * - fatbike (87–135 mm): 4.8" (120 mm) on snow ≈ 0.46 bar.
- *
- * The factors are relative to the 25 mm reference load coefficient below.
+ * The air volume of a torus is proportional to the circumference of its centre
+ * line, so an equal tire width holds less air on a smaller wheel: `622 / BSD`
+ * scales the target pressure up smoothly for 650b, 26", 24", 20" and 16".
  */
-const WIDTH_CURVE_ANCHORS: readonly WidthCurveAnchor[] = [
-  { widthMm: 18, factor: 1.3 },
-  { widthMm: 25, factor: 0.99 },
-  { widthMm: 28, factor: 0.83 },
-  { widthMm: 32, factor: 0.7 },
-  { widthMm: 36, factor: 0.6 },
-  { widthMm: 40, factor: 0.49 },
-  { widthMm: 44, factor: 0.478 },
-  { widthMm: 47, factor: 0.472 },
-  { widthMm: 53, factor: 0.365 },
-  { widthMm: 62, factor: 0.335 },
-  { widthMm: 76, factor: 0.255 },
-  { widthMm: 87, factor: 0.19 },
-  { widthMm: 100, factor: 0.13 },
-  { widthMm: 120, factor: 0.08 },
-  { widthMm: 135, factor: 0.061 },
-]
+const BEAD_SEAT_DIAMETER_MM: Record<WheelDiameter, number> = {
+  '700c': 622,
+  '32': 686,
+  '29': 622,
+  '650b': 584,
+  '27.5': 584,
+  '26': 559,
+  '24': 507,
+  '20': 406,
+  '16': 349,
+}
 
-/** Load coefficient: 85 kg split 0.48 front on a 28 mm tire yields ~5.3 bar. */
-const LOAD_COEFFICIENT_BAR_PER_KG = 0.1589
+/** Reference bead seat diameter (700c / 29"): the volumetric term is 1 there. */
+const REFERENCE_BSD_MM = 622
+
+/**
+ * Exponent of the volumetric wheel-size term `(622 / BSD)^0.35`.
+ *
+ * The torus volume grows with the wheel circumference while the casing width
+ * stays the same, so a small wheel needs proportionally more pressure: 20" runs
+ * ~16 % above 29"/700c, 16" ~6 % above 20" and the oversized 32" wheel ~3.5 %
+ * below. A sub-linear exponent (< 1) keeps the effect realistic, since a small
+ * wheel also carries a shorter contact patch.
+ */
+const BSD_VOLUME_EXPONENT = 0.35
+
+/** Nominal tire width whose ETRTO reference rim width is `REFERENCE_RIM_WIDTH_MM`. */
+const REFERENCE_RIM_TIRE_WIDTH_MM = 28
+
+/** ETRTO reference inner rim width of a 28 mm casing, in mm. */
+const REFERENCE_RIM_WIDTH_MM = 19
+
+/**
+ * Exponent of the ETRTO reference rim width `W_ref ∝ W_nom^0.536`.
+ *
+ * A 19 mm rim under a 28 mm tire, 23 mm under 40 mm and 28.6 mm under 60 mm: the
+ * reference rim grows slower than the casing, which is why a wide tire sits on a
+ * proportionally narrower rim and gains more air volume per millimetre of width.
+ */
+const REFERENCE_RIM_WIDTH_EXPONENT = 0.536
+
+/** Nominal width where the ETRTO table hands over to the floatation regime, in mm. */
+const FAT_REFERENCE_TIRE_WIDTH_MM = 60
+
+/** Nominal width of the reference floatation casing, in mm (4.5"). */
+const FAT_TIRE_REFERENCE_WIDTH_MM = 114
+
+/** ETRTO reference inner rim width of that floatation casing, in mm. */
+const FAT_REFERENCE_RIM_WIDTH_MM = 80
+
+/**
+ * Rim → air-chamber conversion of the effective width.
+ *
+ * Every millimetre the inner rim width sits above the ETRTO reference width of
+ * the casing adds `0.42 mm` of effective air-chamber width (the casing becomes
+ * rounder and wider), and a narrower rim pinches it by the same amount.
+ */
+const RIM_WIDTH_EXPANSION_SHARE = 0.42
+
+/**
+ * Limit of the rim correction, as a share of the nominal width (±25 %).
+ *
+ * A 25 mm tire on a 100 mm rim or an 85 mm tire on a 12 mm rim is not a real
+ * combination; without the clamp the effective width could invert (go negative)
+ * or explode, and the pressure with it.
+ */
+const RIM_WIDTH_EXPANSION_LIMIT_SHARE = 0.25
+
+/**
+ * Width exponent of the contact-patch law (`W_eff^β`).
+ *
+ * The charts scale their target almost exactly as `1 / width` across road,
+ * gravel and MTB ranges (28 mm → 40 mm loses ~30 %, 40 mm → 61 mm another
+ * ~35 %), so one clean exponent replaces the piecewise anchor table of v1.0.
+ */
+const WIDTH_EXPONENT = 1
+
+/**
+ * Load exponent of the contact-patch law (`L^α`).
+ *
+ * A tire carries its share of the mass on a contact patch that both widens and
+ * lengthens as the casing deflects, so the pressure needed for the same tire
+ * drop grows slower than the mass: a 90 kg system asks ~10 % more than a 75 kg
+ * one on the same casing (0.68 exponent) instead of the 20 % a linear load term
+ * would demand — which is the light/heavy relation the published charts show.
+ */
+const LOAD_EXPONENT = 0.68
 
 /** Upper safety limit of an ordinary bicycle tire, in bar. */
 const MAX_PRESSURE_BAR = 9
@@ -216,50 +286,88 @@ const COLD_RIDE_TEMP_C = 5
 /** A foam insert / liner carries part of the load, so the casing needs less air. */
 const INSERT_PRESSURE_MULTIPLIER = 0.9
 
-/**
- * Rim-width expansion of the air volume.
- *
- * Every millimetre the inner rim width sits above the discipline's reference
- * width adds `0.1 mm` to the effective tire width, i.e. the rim is converted
- * into equivalent air volume. A 5 mm wider rim therefore runs ~3 % softer.
- */
-const RIM_WIDTH_EXPANSION_SHARE = 0.1
-
 /** Comfort goal: extra watts per kg of system weight, with a realistic floor. */
 const COMFORT_WATT_FACTOR = 0.05
 const MIN_COMFORT_WATT_DELTA = 2
 
 /**
- * Static axle load distribution as a share of the (rider + bike) system weight.
+ * Tubeless pressure discount at the narrow (road) end of the transition.
  *
- * A TT/track position puts as much load on the front wheel as on the rear one,
- * while a city or folding bike sits more upright over the rear wheel.
+ * The verified charts pin the narrow-road tubed → tubeless difference to a few
+ * per cent only: SILCA asks 4.7 bar front for a 75 kg system on a 28 mm tubeless
+ * casing while Frank Berto asks 5.3 bar for a 90 kg system on the same width
+ * tubed — a 9–11 % discount would put both numbers 0.4–0.8 bar apart and out of
+ * the ±0.15 bar benchmark window. The discount therefore starts small and grows
+ * with the air volume (see `TUBELESS_WIDE_DISCOUNT`), where the pinch-flat
+ * elimination of a high-volume casing really pays off.
  */
+const TUBELESS_NARROW_DISCOUNT = 0.02
+
+/**
+ * Tubeless pressure discount of a gravel / MTB casing (40 mm and wider).
+ *
+ * A wide tubeless casing removes the pinch-flat limit that forces a tubed setup
+ * to stay hard, which is worth ~16 % against the same casing with a butyl tube
+ * on rough ground — the transition between the two ends is smooth (below).
+ */
+const TUBELESS_WIDE_DISCOUNT = 0.16
+
+/** Effective widths over which the tubeless discount ramps from narrow to wide. */
+const TUBELESS_RAMP_START_MM = 30
+const TUBELESS_RAMP_END_MM = 40
+
+/** Tubulars keep their classic +5 %: the silk casing runs firmer. */
+const TUBULAR_COEFFICIENT = 1.05
+
+/**
+ * Discipline physics profile of the torus model.
+ *
+ * `frontWeightRatio` is the static share of the rider + bike mass on the front
+ * wheel (a TT/track position is nearly balanced, an upright city or folding bike
+ * sits further back). `chassisImpactFactor` is the calibrated dynamic factor of
+ * the discipline: how much of the contact-patch pressure its frame, casing class
+ * and riding style actually needs — a rigid road race frame and a track bike
+ * transmit everything (1.00), a gravel or suspension frame absorbs a part of the
+ * impacts (0.88–0.94), an upright commuter runs a softer, wider casing (0.81) and
+ * a floatation bike rides on a surface that carries part of the load (0.57).
+ *
+ * The factors of the disciplines the published charts cover (road, gravel, XC,
+ * trail, enduro, fat, city) are calibrated exactly against those charts together
+ * with `CONTACT_PATCH_COEFFICIENT_BAR`; the remaining disciplines (TT, track,
+ * cyclocross, downhill, BMX, dirt, folding, touring, cargo) sit on the same law
+ * and are sized from their own casing ratings and riding style.
+ */
+interface DisciplinePhysicsProfile {
+  readonly frontWeightRatio: number
+  readonly chassisImpactFactor: number
+}
+
+const DISCIPLINE_PHYSICS_PROFILES: Record<BikeType, DisciplinePhysicsProfile> = {
+  road: { frontWeightRatio: 0.475, chassisImpactFactor: 1 },
+  tt: { frontWeightRatio: 0.48, chassisImpactFactor: 1.02 },
+  track: { frontWeightRatio: 0.49, chassisImpactFactor: 1.02 },
+  gravel: { frontWeightRatio: 0.465, chassisImpactFactor: 0.884 },
+  cyclocross: { frontWeightRatio: 0.465, chassisImpactFactor: 0.9 },
+  mtb_xc: { frontWeightRatio: 0.455, chassisImpactFactor: 0.92 },
+  mtb_trail: { frontWeightRatio: 0.455, chassisImpactFactor: 0.92 },
+  mtb_enduro: { frontWeightRatio: 0.455, chassisImpactFactor: 0.881 },
+  // A downhill bike is ridden behind the bars with a full-suspension rear.
+  mtb_dh: { frontWeightRatio: 0.445, chassisImpactFactor: 0.85 },
+  // Trick riding keeps the weight over the rear wheel and lands hard.
+  bmx_race: { frontWeightRatio: 0.475, chassisImpactFactor: 1 },
+  bmx_park: { frontWeightRatio: 0.475, chassisImpactFactor: 0.95 },
+  dirt: { frontWeightRatio: 0.47, chassisImpactFactor: 0.95 },
+  fat: { frontWeightRatio: 0.455, chassisImpactFactor: 0.574 },
+  folding: { frontWeightRatio: 0.425, chassisImpactFactor: 0.8 },
+  city: { frontWeightRatio: 0.465, chassisImpactFactor: 0.812 },
+  touring: { frontWeightRatio: 0.475, chassisImpactFactor: 0.78 },
+  cargo: { frontWeightRatio: 0.475, chassisImpactFactor: 0.85 },
+}
+
+/** Front / rear share pair (used by the luggage distribution table). */
 interface AxleDistribution {
   readonly front: number
   readonly rear: number
-}
-
-const AXLE_DISTRIBUTION: Record<BikeType, AxleDistribution> = {
-  road: { front: 0.48, rear: 0.52 },
-  tt: { front: 0.5, rear: 0.5 },
-  track: { front: 0.5, rear: 0.5 },
-  gravel: { front: 0.47, rear: 0.53 },
-  cyclocross: { front: 0.47, rear: 0.53 },
-  mtb_xc: { front: 0.47, rear: 0.53 },
-  mtb_trail: { front: 0.465, rear: 0.535 },
-  mtb_enduro: { front: 0.455, rear: 0.545 },
-  // A downhill bike is ridden behind the bars, so the rear carries more mass.
-  mtb_dh: { front: 0.45, rear: 0.55 },
-  // Skatepark / pump track / dirt riding keeps the weight over the rear wheel.
-  bmx_race: { front: 0.45, rear: 0.55 },
-  bmx_park: { front: 0.45, rear: 0.55 },
-  dirt: { front: 0.45, rear: 0.55 },
-  fat: { front: 0.45, rear: 0.55 },
-  folding: { front: 0.44, rear: 0.56 },
-  city: { front: 0.44, rear: 0.56 },
-  touring: { front: 0.45, rear: 0.55 },
-  cargo: { front: 0.45, rear: 0.55 },
 }
 
 /**
@@ -276,14 +384,6 @@ const LUGGAGE_DISTRIBUTION_SPLITS: Record<LuggageDistribution, AxleDistribution>
   front_cargo: { front: 0.75, rear: 0.25 },
 }
 
-/** Tubeless runs ~10 % lower; the insert bonus is applied on top of this table. */
-const TUBE_TYPE_COEFFICIENTS: Record<TubeType, number> = {
-  tubes: 1,
-  tubeless: 0.9,
-  tubeless_insert: 0.9,
-  tubular: 1.05,
-}
-
 const SURFACE_COEFFICIENTS: Record<SurfaceType, number> = {
   dry_asphalt: 1,
   // Wet tarmac loses grip, not air volume: a wide, low-pressure casing only
@@ -292,7 +392,10 @@ const SURFACE_COEFFICIENTS: Record<SurfaceType, number> = {
   gravel: 0.85,
   roots: 0.75,
   tarmac: 1,
-  cobbles: 0.92,
+  // The SRAM AXS endurance chart asks essentially the same pressure on worn /
+  // coarse pavement as on smooth tarmac (−2 %): the casing works just as hard,
+  // the rider simply slows down.
+  cobbles: 0.98,
   gravel_light: 0.9,
   gravel_rough: 0.82,
   // Rough MTB terrain: a wide, stiff casing absorbs the impacts itself, so it
@@ -303,74 +406,17 @@ const SURFACE_COEFFICIENTS: Record<SurfaceType, number> = {
 }
 
 /**
- * Discipline character on top of the axle split.
- *
- * Trick/freestyle riding needs a hard casing for landings, so BMX race, park and
- * dirt run far higher pressure on 20" wheels (44 mm race BMX ≈ 5.1 bar front /
- * 6.2 bar rear, 60 mm park BMX ≈ 3.8 / 4.6 bar) than the same tire width on a
- * MTB — their reinforced casings are rated ~7.5 bar, see
- * `DISCIPLINE_PRESSURE_BOUNDS`. Cross-country is the app's everyday trail
- * baseline and sits within a few percent of `mtb_trail` (0.98 vs 1.00): the same
- * 55 mm casing on tarmac must not swing by more than ~4 % just because the frame
- * label changed, while `mtb_enduro` and `mtb_dh` trade pressure for grip,
- * cornering bite and impact absorption, in that order. A city
- * bike is the opposite of the MTB family: it runs its narrow 32–55 mm casings
- * hard against pinch flats and kerbs. A cargo bike is the other extreme: 20"
- * wheels under up to 200 kg rider + 150 kg cargo, where the load is already
- * enormous, so the factor keeps the result inside the tire's ~4.5 bar rating
- * instead of pinning the model at the safety ceiling.
- */
-const BIKE_TYPE_COEFFICIENTS: Record<BikeType, number> = {
-  road: 1,
-  tt: 1.02,
-  track: 1.04,
-  gravel: 0.94,
-  cyclocross: 0.96,
-  mtb_xc: 0.98,
-  mtb_trail: 1,
-  mtb_enduro: 0.95,
-  mtb_dh: 0.9,
-  bmx_race: 1.56,
-  bmx_park: 1.86,
-  dirt: 1.95,
-  fat: 1.43,
-  folding: 0.97,
-  city: 1.08,
-  touring: 1,
-  cargo: 0.45,
-}
-
-/**
- * Air volume behind the same tire width shrinks on smaller wheels, so they need
- * more pressure: a 16" wheel carries ~13.5 % more pressure than a 20" one at
- * equal width and load, 20" +9.7 %, 24" +6.6 % and 26" +4 % versus 29"/700c,
- * while the bonus 32" wheel runs ~5 % lower thanks to its noticeably larger
- * air chamber.
- */
-const WHEEL_DIAMETER_COEFFICIENTS: Record<WheelDiameter, number> = {
-  '16': 1.22,
-  '20': 1.075,
-  '24': 1.045,
-  '26': 1.02,
-  '650b': 1,
-  '27.5': 1,
-  '700c': 0.98,
-  '29': 0.98,
-  '32': 0.93,
-}
-
-/**
  * Per-discipline pressure window of the casings the discipline is built around.
  *
- * The width curve and the per-width capacity describe an ordinary tire, but the
- * casings of a few disciplines sit outside that envelope: BMX race/park tires
- * are reinforced for landings and rated ~7.5 bar even at 44–61 mm, heavy-duty
- * 20" cargo casings (Schwalbe Pick-Up class) are rated ~4.5 bar, and folding
- * tires are rated ~7.5 bar on the small 16" wheel but only ~5.5 bar on the 20"
- * balloon. Without these windows an ordinary 44 mm casing would be capped at
- * 5.2 bar and a 61 mm one at 3.8 bar, which is far too soft for a BMX landing or
- * a loaded cargo bike, and a light cargo/folding rider would calculate below
- * the pressure the casing needs to stay seated.
+ * The torus contact-patch law and the per-width capacity describe an ordinary
+ * tire, but the casings of a few disciplines sit outside that envelope: BMX race
+ * and park tires are reinforced for landings and rated ~7.5 bar even at 44–61 mm,
+ * heavy-duty 20" cargo casings (Schwalbe Pick-Up class) are rated ~4.5 bar, and
+ * folding tires are rated ~7.5 bar on the small 16" wheel but only ~5.5 bar on
+ * the 20" balloon. Without these windows an ordinary 44 mm casing would be
+ * capped at 5.2 bar and a 61 mm one at 3.8 bar, which is far too soft for a BMX
+ * landing or a loaded cargo bike, and a light cargo/folding rider would calculate
+ * below the pressure the casing needs to stay seated.
  *
  * Disciplines missing from the table keep the plain width-based bounds.
  */
@@ -428,31 +474,25 @@ const RIDE_PRIORITY_COEFFICIENTS: Record<RidePriority, number> = {
 const DRY_TARMAC_SURFACES: readonly SurfaceType[] = ['tarmac', 'dry_asphalt']
 
 /**
- * Reference inner rim width as a share of the tire width, per discipline.
+ * Hermite smoothstep of a clamped 0…1 progress: S-curve without corners.
  *
- * It encodes the rim width a tire of that width is normally built around
- * (road 19 mm under a 28 mm tire, gravel/MTB 0.6 × width, fat 80 mm under
- * 120 mm), so a stock setup stays neutral and only a deliberate deviation
- * changes the pressure.
+ * Used where a parameter transitions between two regimes (the tubeless discount
+ * by air volume), so no width boundary ever produces a pressure step.
  */
-const RIM_WIDTH_REFERENCE_RATIOS: Record<BikeType, number> = {
-  road: 0.68,
-  tt: 0.76,
-  track: 0.826,
-  gravel: 0.6,
-  cyclocross: 0.636,
-  mtb_xc: 0.6,
-  mtb_trail: 0.6,
-  mtb_enduro: 0.6,
-  mtb_dh: 0.6,
-  bmx_race: 0.5,
-  bmx_park: 0.4,
-  dirt: 0.45,
-  fat: 0.667,
-  folding: 0.475,
-  city: 0.475,
-  touring: 0.467,
-  cargo: 0.4545,
+function smoothstep(progress: number): number {
+  const clamped = clamp(progress, 0, 1)
+  return clamped * clamped * (3 - 2 * clamped)
+}
+
+/**
+ * Physics profile of a discipline (falls back to the road profile).
+ *
+ * Unknown or legacy labels must never break a calculation, so a missing entry
+ * resolves to the rigid road baseline — the same defensive lookup the rest of
+ * the engine uses.
+ */
+function resolveDisciplineProfile(bikeType: BikeType): DisciplinePhysicsProfile {
+  return DISCIPLINE_PHYSICS_PROFILES[bikeType] ?? DISCIPLINE_PHYSICS_PROFILES.road
 }
 
 /** Axle loads of the setup in kg — the only input both wheels share. */
@@ -559,12 +599,12 @@ function calculateAxleLoads(input: CalculationInput): AxleLoads {
     MAX_LUGGAGE_WEIGHT_KG,
   )
 
-  const bikeSplit = AXLE_DISTRIBUTION[bikeType] ?? AXLE_DISTRIBUTION.road
+  const profile = resolveDisciplineProfile(bikeType)
   const luggageSplit = resolveLuggageSplit(input.luggageDistribution, bikeType)
 
   return {
-    frontKg: riderAndBikeKg * bikeSplit.front + luggageKg * luggageSplit.front,
-    rearKg: riderAndBikeKg * bikeSplit.rear + luggageKg * luggageSplit.rear,
+    frontKg: riderAndBikeKg * profile.frontWeightRatio + luggageKg * luggageSplit.front,
+    rearKg: riderAndBikeKg * (1 - profile.frontWeightRatio) + luggageKg * luggageSplit.rear,
   }
 }
 
@@ -579,12 +619,12 @@ function resolveLuggageSplit(
 }
 
 /**
- * Applies the whole model to a single wheel.
+ * Applies the whole torus-volume model to a single wheel.
  *
- * The width term is `widthCurveFactor(effectiveWidth)`, a continuous,
- * monotone-log-linear interpolation over `WIDTH_CURVE_ANCHORS`: it reproduces
- * the shape of the SRAM / Wolf Tooth / SILCA charts across road, gravel, MTB,
- * plus and fat ranges instead of a single power law that flattens nothing.
+ * `contactPatchBar` holds the load / air-chamber law (see the module header):
+ * the wheel load, the effective air-chamber width, the bead-seat diameter of the
+ * wheel and the discipline chassis factor produce the base pressure, and the
+ * tube, surface, rim-material, casing and ride-priority modifiers scale it.
  *
  * The result is then held between the discipline's (or the width tier's) lower
  * guardrail and the lowest of the engine, hookless and casing ceilings — see
@@ -598,17 +638,20 @@ function calculateWheelModel(
   context: WheelContext,
 ): WheelModel {
   const nominalWidthMm = Math.max(MIN_TIRE_WIDTH_MM, toFiniteNumber(spec.tireWidthMm))
-  const effectiveWidthMm = calculateEffectiveWidthMm(spec, context.bikeType)
+  const effectiveWidthMm = calculateEffectiveWidthMm(spec)
   const isHookless = spec.rimType === 'hookless'
+  const profile = resolveDisciplineProfile(context.bikeType)
 
-  const widthFactor = widthCurveFactor(effectiveWidthMm)
-  const baseBar = axleLoadKg * LOAD_COEFFICIENT_BAR_PER_KG * widthFactor
+  const contactPatchBar =
+    CONTACT_PATCH_COEFFICIENT_BAR *
+    Math.pow(Math.max(0, axleLoadKg), LOAD_EXPONENT) /
+    Math.pow(effectiveWidthMm, WIDTH_EXPONENT)
   const adjustedBar =
-    baseBar *
-    tubeTypeCoefficient(spec.tubeType) *
-    pickCoefficient(BIKE_TYPE_COEFFICIENTS, context.bikeType) *
-    pickCoefficient(SURFACE_COEFFICIENTS, context.surface) *
+    contactPatchBar *
     wheelDiameterFactor(spec.diameter) *
+    profile.chassisImpactFactor *
+    tubeTypeCoefficient(spec.tubeType, effectiveWidthMm) *
+    pickCoefficient(SURFACE_COEFFICIENTS, context.surface) *
     rimMaterialFactor(spec.rimMaterial, context) *
     pickCoefficient(CASING_TYPE_COEFFICIENTS, spec.casingType) *
     pickCoefficient(RIDE_PRIORITY_COEFFICIENTS, context.ridePriority)
@@ -630,17 +673,22 @@ function calculateWheelModel(
 }
 
 /**
- * Wheel-size factor of the pressure model.
+ * Wheel-size (bead-seat diameter) factor of the pressure model.
  *
- * A smaller wheel holds less air at the same tire width, so it needs more
- * pressure: `16"` sits ~13.5 % above `20"`, which itself sits ~9.7 % above
- * `700c`/`29"`, while the bonus `32"` runs ~5 % below them.
+ * The air volume of a torus grows with the circumference of the wheel, so the
+ * same casing width holds less air on a smaller wheel and needs proportionally
+ * more pressure: `(622 / BSD) ** 0.35` puts 20" ~16 % above 29"/700c, 16" ~6 %
+ * above 20", 26" ~3.5 % above 29" and the oversized 32" wheel ~3.5 % below it.
+ * 700c and 29" share a 622 mm bead seat and therefore the same factor, as do
+ * 650b and 27.5" (584 mm).
  *
- * @example wheelDiameterFactor('16') // 1.22
- * @example wheelDiameterFactor('32') // 0.93
+ * @example wheelDiameterFactor('20') // 1.156
+ * @example wheelDiameterFactor('32') // 0.966
  */
 export function wheelDiameterFactor(diameter: WheelDiameter): number {
-  return pickCoefficient(WHEEL_DIAMETER_COEFFICIENTS, diameter)
+  const beadSeatDiameterMm =
+    BEAD_SEAT_DIAMETER_MM[diameter] ?? BEAD_SEAT_DIAMETER_MM['700c']
+  return Math.pow(REFERENCE_BSD_MM / beadSeatDiameterMm, BSD_VOLUME_EXPONENT)
 }
 
 /**
@@ -681,7 +729,7 @@ function capacityCeilingBar(bikeType: BikeType, wheel: WheelSpec): number {
   return disciplineBar
 }
 
-/** Discipline ceiling for a wheel size, `null` when the width anchors decide. */
+/** Discipline ceiling for a wheel size, `null` when the per-width capacity decides. */
 function disciplineCeilingBar(bikeType: BikeType, diameter: WheelDiameter): number | null {
   const bounds = DISCIPLINE_PRESSURE_BOUNDS[bikeType]
   if (bounds === undefined) {
@@ -691,42 +739,37 @@ function disciplineCeilingBar(bikeType: BikeType, diameter: WheelDiameter): numb
 }
 
 /**
- * Width factor of the pressure curve at an effective air-chamber width.
+ * ETRTO reference inner rim width of a nominal casing width, in mm.
  *
- * The anchors are interpolated in log-log space, so each segment is an exact
- * power law `(w1 / w) ** e` and the curve stays continuous and strictly
- * decreasing: a 1 mm width change never produces a pressure step. Widths
- * outside the table are extrapolated with the nearest segment, and a
- * degenerate width falls back to the narrowest anchor.
+ * The published rim tables grow slower than the casing — 19 mm under a 28 mm
+ * tire, 23 mm under 40 mm and 28.6 mm under 60 mm — which is a power law with a
+ * 0.536 exponent. Above 60 mm the table leaves the ETRTO road/MTB range, so the
+ * curve hands over linearly to the floatation reference (80 mm under a 114 mm
+ * tire, i.e. 4.5" on 80 mm rims). The result is continuous and strictly
+ * increasing, so a wider casing never claims a narrower reference rim.
+ *
+ * @example referenceRimWidthMm(28) // 19
+ * @example referenceRimWidthMm(40) // 22.9
+ * @example referenceRimWidthMm(114) // 80
  */
-function widthCurveFactor(effectiveWidthMm: number): number {
-  const widthMm = Number.isFinite(effectiveWidthMm)
-    ? Math.max(MIN_TIRE_WIDTH_MM, effectiveWidthMm)
-    : MIN_TIRE_WIDTH_MM
-
-  const lastIndex = WIDTH_CURVE_ANCHORS.length - 1
-  for (let index = 0; index < lastIndex; index += 1) {
-    const upper = WIDTH_CURVE_ANCHORS[index + 1]
-    if (widthMm > upper.widthMm) {
-      continue
-    }
-    const lower = WIDTH_CURVE_ANCHORS[index]
-    const logSpan = Math.log(upper.widthMm) - Math.log(lower.widthMm)
-    if (logSpan <= 0) {
-      return upper.factor
-    }
-    const progress = (Math.log(widthMm) - Math.log(lower.widthMm)) / logSpan
-    return lower.factor * Math.pow(upper.factor / lower.factor, clamp(progress, 0, 1))
+function referenceRimWidthMm(nominalWidthMm: number): number {
+  const widthMm = Math.max(MIN_TIRE_WIDTH_MM, nominalWidthMm)
+  const narrowMm =
+    REFERENCE_RIM_WIDTH_MM *
+    Math.pow(widthMm / REFERENCE_RIM_TIRE_WIDTH_MM, REFERENCE_RIM_WIDTH_EXPONENT)
+  if (widthMm <= FAT_REFERENCE_TIRE_WIDTH_MM) {
+    return narrowMm
   }
-
-  const upperAnchor = WIDTH_CURVE_ANCHORS[lastIndex]
-  const lowerAnchor = WIDTH_CURVE_ANCHORS[lastIndex - 1]
-  const logSpan = Math.log(upperAnchor.widthMm) - Math.log(lowerAnchor.widthMm)
-  if (logSpan <= 0) {
-    return upperAnchor.factor
-  }
-  const progress = (Math.log(widthMm) - Math.log(lowerAnchor.widthMm)) / logSpan
-  return lowerAnchor.factor * Math.pow(upperAnchor.factor / lowerAnchor.factor, progress)
+  const handoffMm =
+    REFERENCE_RIM_WIDTH_MM *
+    Math.pow(
+      FAT_REFERENCE_TIRE_WIDTH_MM / REFERENCE_RIM_TIRE_WIDTH_MM,
+      REFERENCE_RIM_WIDTH_EXPONENT,
+    )
+  const slope =
+    (FAT_REFERENCE_RIM_WIDTH_MM - handoffMm) /
+    (FAT_TIRE_REFERENCE_WIDTH_MM - FAT_REFERENCE_TIRE_WIDTH_MM)
+  return handoffMm + slope * (widthMm - FAT_REFERENCE_TIRE_WIDTH_MM)
 }
 
 /**
@@ -819,29 +862,62 @@ export function maximumPressureBar(widthMm: number): number {
   return last.bar
 }
 
-/** Tubeless base coefficient plus the insert bonus when an insert is fitted. */
-function tubeTypeCoefficient(tubeType: TubeType): number {
-  const base = pickCoefficient(TUBE_TYPE_COEFFICIENTS, tubeType)
+/**
+ * Tubeless multiplier of an effective air-chamber width.
+ *
+ * A butyl tube costs the same few per cent on every casing, but the reason to go
+ * tubeless grows with the air volume: on a narrow road casing the rim-bottoming
+ * limit barely moves, while on a 40 mm+ gravel / MTB casing the eliminated pinch
+ * flat is what allows the low pressures the charts ask for. The multiplier
+ * therefore ramps smoothly (smoothstep) from `1 − TUBELESS_NARROW_DISCOUNT` at
+ * `TUBELESS_RAMP_START_MM` to `1 − TUBELESS_WIDE_DISCOUNT` at
+ * `TUBELESS_RAMP_END_MM`, and a foam insert takes another
+ * `INSERT_PRESSURE_MULTIPLIER` off because it carries part of the load.
+ *
+ * @example tubeTypeCoefficient('tubes', 40) // 1
+ * @example tubeTypeCoefficient('tubeless', 28) // 0.98
+ * @example tubeTypeCoefficient('tubeless_insert', 45) // 0.756
+ */
+function tubeTypeCoefficient(tubeType: TubeType, effectiveWidthMm: number): number {
+  if (tubeType === 'tubes') {
+    return 1
+  }
+  if (tubeType === 'tubular') {
+    return TUBULAR_COEFFICIENT
+  }
+  const progress = smoothstep(
+    (effectiveWidthMm - TUBELESS_RAMP_START_MM) /
+      (TUBELESS_RAMP_END_MM - TUBELESS_RAMP_START_MM),
+  )
+  const discount =
+    TUBELESS_NARROW_DISCOUNT + (TUBELESS_WIDE_DISCOUNT - TUBELESS_NARROW_DISCOUNT) * progress
+  const base = 1 - discount
   return tubeType === 'tubeless_insert' ? base * INSERT_PRESSURE_MULTIPLIER : base
 }
 
 /**
- * Effective air-chamber width: the tire width expanded by the rim.
+ * Effective air-chamber width of a wheel: the casing width expanded by its rim.
  *
- * A rim wider than the discipline's reference adds air volume, so the width
- * curve yields a lower pressure; a narrower rim pinches the casing. Without a
- * stored rim width the tire width is used unchanged, so legacy wheels keep
- * calculating instead of receiving a bogus correction.
+ * `W_eff = W_nom + 0.42 × (W_rim − W_ref(W_nom))` converts the rim offset into
+ * equivalent air volume: a rim wider than the ETRTO reference of the casing
+ * makes it rounder and wider (softer), a narrower rim pinches it (firmer). The
+ * correction is clamped to ±25 % of the nominal width, so an extreme rim
+ * combination cannot invert or explode the pressure, and a wheel without a
+ * stored rim width keeps its nominal width (legacy wheels keep calculating).
+ *
+ * @example calculateEffectiveWidthMm(28, 21) // 28.84
+ * @example calculateEffectiveWidthMm(114, 80) // 114
  */
-function calculateEffectiveWidthMm(spec: WheelSpec, bikeType: BikeType): number {
+function calculateEffectiveWidthMm(spec: WheelSpec): number {
   const tireWidthMm = Math.max(MIN_TIRE_WIDTH_MM, toFiniteNumber(spec.tireWidthMm))
   const rimInnerWidthMm = toFiniteNumber(spec.rimInnerWidthMm)
   if (rimInnerWidthMm <= 0) {
     return tireWidthMm
   }
 
-  const referenceMm = pickCoefficient(RIM_WIDTH_REFERENCE_RATIOS, bikeType) * tireWidthMm
-  const expandedMm = tireWidthMm + RIM_WIDTH_EXPANSION_SHARE * (rimInnerWidthMm - referenceMm)
+  const limitMm = tireWidthMm * RIM_WIDTH_EXPANSION_LIMIT_SHARE
+  const rawDeltaMm = RIM_WIDTH_EXPANSION_SHARE * (rimInnerWidthMm - referenceRimWidthMm(tireWidthMm))
+  const expandedMm = tireWidthMm + clamp(rawDeltaMm, -limitMm, limitMm)
   return Math.max(MIN_TIRE_WIDTH_MM, expandedMm)
 }
 

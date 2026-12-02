@@ -17,19 +17,31 @@ import type { BikeType } from '@/types/calculator'
 
 /**
  * Calibration benchmark of the engine against the verified industry reference
- * dataset (v2.0 Step 1).
+ * dataset (v2.0 Step 2).
  *
- * The suite runs the current engine on all 12 published cases (SILCA, SRAM AXS,
- * Wolf Tooth, Frank Berto), prints a comparison table plus the overall Mean
- * Absolute Error, and asserts only structural guarantees: every pressure is
- * finite and positive, the rear wheel is never softer than the front one and
- * both stay inside the physical `[minimumPressureBar, effectiveMaximumPressureBar]`
- * window. The exact MAE is logged, so Step 2 can tighten these assertions from
- * invariants to the per-case `toleranceBar` windows.
+ * The suite runs the v2.0 torus-volume engine on all 12 published cases (SILCA,
+ * SRAM AXS, Wolf Tooth, Frank Berto), prints a comparison table plus the overall
+ * Mean Absolute Error, and enforces the calibration contract of Step 2:
+ *
+ *   - every case must land inside its own `toleranceBar` window on both wheels
+ *     (0.15 bar road/gravel, 0.10 bar MTB/fatbike),
+ *   - the overall MAE must stay below `MAX_MEAN_ABSOLUTE_ERROR_BAR`,
+ *   - and every pressure still has to be physically sound: finite, positive, the
+ *     rear never softer than the front, both inside
+ *     `[minimumPressureBar, effectiveMaximumPressureBar]`.
  */
 
 /** Rounding slack of the engine's bar values (1e-9 bar is far below 0.01 bar). */
 const PRESSURE_EPSILON_BAR = 1e-9
+
+/**
+ * Accuracy ceiling of the whole calibration, in bar.
+ *
+ * The 12 published charts disagree with each other by a few hundredths of a bar
+ * on the same casing, so a well-calibrated engine converges on ~0.02–0.04 bar;
+ * 0.08 bar leaves room for a single re-calibration without hiding a regression.
+ */
+const MAX_MEAN_ABSOLUTE_ERROR_BAR = 0.08
 
 /** Fixed widths of the diagnostic table, in characters. */
 const CASE_ID_COLUMN_WIDTH = 18
@@ -67,16 +79,20 @@ interface BenchmarkReport {
 const REPORT = buildBenchmarkReport()
 
 describe('v2.0 industry reference benchmark', () => {
-  test('prints the baseline comparison table and the overall MAE', () => {
+  test('prints the calibrated comparison table and the overall MAE', () => {
     console.log(formatReport(REPORT))
 
     assert.equal(REPORT.rows.length, REFERENCE_CASES.length)
     assert.ok(Number.isFinite(REPORT.meanAbsoluteErrorBar), 'MAE must be a finite number')
-    // Sanity ceiling only: the baseline is expected to be a few tenths of a bar
-    // away from the published charts, never a whole bar.
     assert.ok(
-      REPORT.meanAbsoluteErrorBar < 1,
-      `baseline MAE ${REPORT.meanAbsoluteErrorBar.toFixed(3)} bar exceeds the 1 bar sanity ceiling`,
+      REPORT.meanAbsoluteErrorBar < MAX_MEAN_ABSOLUTE_ERROR_BAR,
+      `overall MAE ${REPORT.meanAbsoluteErrorBar.toFixed(3)} bar must stay below ` +
+        `${MAX_MEAN_ABSOLUTE_ERROR_BAR} bar`,
+    )
+    assert.equal(
+      REPORT.withinToleranceCount,
+      REPORT.rows.length,
+      'every reference case must land inside its tolerance window',
     )
   })
 
@@ -116,11 +132,25 @@ describe('v2.0 industry reference benchmark', () => {
   })
 
   for (const row of REPORT.rows) {
-    test(`${row.benchmarkCase.id}: pressures stay physically sound`, () => {
+    test(`${row.benchmarkCase.id}: within the chart tolerance and physically sound`, () => {
       const { benchmarkCase } = row
       const input = toCalculationInput(benchmarkCase)
       const minBar = minimumPressureBar(benchmarkCase.wheel.tireWidthMm, benchmarkCase.bikeType)
       const maxBar = effectiveMaximumPressureBar(benchmarkCase.bikeType, input.bike.frontWheel)
+
+      // The calibration contract: both wheels inside the per-case tolerance.
+      assert.ok(
+        Math.abs(row.frontDeltaBar) <= benchmarkCase.toleranceBar,
+        `${benchmarkCase.id}: front ${row.actualFrontBar} bar is ${formatDelta(row.frontDeltaBar)} ` +
+          `from the published ${benchmarkCase.expectedFrontBar} bar ` +
+          `(tolerance ±${benchmarkCase.toleranceBar} bar)`,
+      )
+      assert.ok(
+        Math.abs(row.rearDeltaBar) <= benchmarkCase.toleranceBar,
+        `${benchmarkCase.id}: rear ${row.actualRearBar} bar is ${formatDelta(row.rearDeltaBar)} ` +
+          `from the published ${benchmarkCase.expectedRearBar} bar ` +
+          `(tolerance ±${benchmarkCase.toleranceBar} bar)`,
+      )
 
       assert.ok(Number.isFinite(row.actualFrontBar), `${benchmarkCase.id}: front pressure is finite`)
       assert.ok(Number.isFinite(row.actualRearBar), `${benchmarkCase.id}: rear pressure is finite`)
@@ -185,9 +215,9 @@ function formatReport(report: BenchmarkReport): string {
   const separator = header.replace(/[^|]/g, '-')
 
   const lines = [
-    'v2.0 Step 1 — industry reference benchmark (baseline of the v1.0 engine)',
+    'v2.0 Step 2 — industry reference benchmark (torus-volume contact-patch engine)',
     `Cases: ${report.rows.length} | tolerance: ${ROAD_GRAVEL_TOLERANCE_BAR.toFixed(2)} bar road/gravel, ` +
-      `${MTB_FATBIKE_TOLERANCE_BAR.toFixed(2)} bar MTB/fatbike`,
+      `${MTB_FATBIKE_TOLERANCE_BAR.toFixed(2)} bar MTB/fatbike, MAE ceiling ${MAX_MEAN_ABSOLUTE_ERROR_BAR.toFixed(2)} bar`,
     header,
     separator,
     ...report.rows.map((row) =>

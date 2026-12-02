@@ -19,8 +19,10 @@ import type {
  * suite (`@/core/__tests__/referenceBenchmark.test.ts`) can measure the absolute
  * error of the engine instead of only pinning its own output.
  *
- * The v1.0 engine is measured against these cases untouched; the torus-volume
- * physics core of v2.0 is then tuned until it lands inside `toleranceBar`.
+ * The engine is calibrated against these cases (`v2.0 Step 2`): the torus-volume
+ * contact-patch core of `@/core/calculator` is tuned until every case lands
+ * inside its `toleranceBar`, which `@/core/__tests__/referenceBenchmark.test.ts`
+ * enforces per case together with the overall MAE ceiling.
  */
 
 /** Industry chart a benchmark case was verified against. */
