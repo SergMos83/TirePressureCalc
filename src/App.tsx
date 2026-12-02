@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import CalculatorForm from '@/components/CalculatorForm'
 import ResultDisplay from '@/components/ResultDisplay'
-import { APP_TITLE, FEEDBACK_BOT_URL } from '@/core/appInfo'
+import { FEEDBACK_BOT_URL } from '@/core/appInfo'
 import { calculateTirePressure } from '@/core/calculator'
 import {
   DEFAULT_INPUT,
@@ -226,7 +226,12 @@ function App() {
 
   return (
     <main className="mx-auto flex min-h-screen w-full max-w-md flex-col gap-4 bg-app-bg p-4 text-app-text">
-      <h1 className="text-lg font-semibold">{APP_TITLE}</h1>
+      <header className="flex flex-col gap-1">
+        <h1 className="text-lg font-semibold">Давление в покрышках</h1>
+        <p className="text-xs text-app-muted">
+          Расчёт по весу и покрышке — точная настройка в Pro
+        </p>
+      </header>
 
       <section className="flex flex-col gap-2">
         <select
