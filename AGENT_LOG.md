@@ -34,3 +34,8 @@
 - Summary: `estimateRimInflation` (по умолчанию `true`) в типах, state, `user_data_v1` и движке — при `false` считается `W_eff = W_nom`; в `CalculationResult` добавлены `effectiveFrontWidthMm`/`effectiveRearWidthMm`, в Pro-режиме чекбокс «Учитывать раздутие от обода» и подпись фактической ширины; `.clinerules` §4 ищет портативный Node в обеих папках.
 - Build: ok (69/69 тестов, lint 0 ошибок, `vite build` ok)
 
+## 2026-12-02 — v2.0 Step 5: v2 Stress-Matrix Suite Fixed Against the Real API
+- Files: изменены `src/core/__tests__/v2StressMatrix.test.ts`, `AGENT_LOG.md`.
+- Summary: 12 стресс-сценариев переписаны на действующий API (`calculateTirePressure` + `CalculationInput`/`WheelSpec` вместо несуществующих `calculatePressure`/`validateInput`/`TireInput`), добавлены проверки safety-window, hookless-капа, клампов ширины/веса/температуры и монотонности.
+- Build: ok (81/81 тестов, lint 0 ошибок, `vite build` ok)
+
