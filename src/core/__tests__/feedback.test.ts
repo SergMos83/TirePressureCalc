@@ -1,0 +1,487 @@
+import assert from 'node:assert/strict'
+import { describe, test } from 'node:test'
+
+import {
+  DEFAULT_WEB_APP_URL,
+  FEEDBACK_DELIVERY_FAILED_TEXT,
+  FEEDBACK_PROMPT_PLACEHOLDER,
+  FEEDBACK_PROMPT_TEXT,
+  FEEDBACK_REPLY_CONFIRM_TEXT,
+  FEEDBACK_REPLY_PREFIX,
+  FEEDBACK_THANKS_TEXT,
+  START_FEEDBACK_CALLBACK,
+  handleFeedbackUpdate,
+} from '../../../server/feedback.ts'
+import type { FeedbackEnv, TelegramApiCaller } from '../../../server/feedback.ts'
+import { handleStarsRequest } from '../../../server/stars-worker.ts'
+
+/**
+ * Tests for the feedback webhook flow (`server/feedback.ts`) and for the
+ * Telegram Stars webhook it was grafted onto (`server/stars-worker.ts`).
+ *
+ * The flow is pure orchestration behind a `TelegramApiCaller`, so the whole
+ * conversation is asserted on a recording fake — no network. The worker tests
+ * only swap `globalThis.fetch`, which is where the Bot API transport ends.
+ */
+
+const USER_ID = 424242
+const ADMIN_CHAT_ID = '777001'
+const BOT_TOKEN = 'test-bot-token'
+
+const ENV: FeedbackEnv = { ADMIN_CHAT_ID }
+
+interface ApiCall {
+  readonly method: string
+  readonly payload: Record<string, unknown>
+}
+
+interface RecordingApi {
+  readonly callApi: TelegramApiCaller
+  readonly calls: ApiCall[]
+}
+
+/** Fake transport: records every call and answers `ok` (or `false` for failures). */
+function recordingApi(ok = true): RecordingApi {
+  const calls: ApiCall[] = []
+  const callApi: TelegramApiCaller = (method, payload) => {
+    calls.push({ method, payload })
+    return Promise.resolve(ok)
+  }
+  return { callApi, calls }
+}
+
+function botUser(id: number, username?: string): Record<string, unknown> {
+  return {
+    id,
+    first_name: 'Сергей',
+    last_name: 'М',
+    ...(username === undefined ? {} : { username }),
+  }
+}
+
+function messageUpdate(
+  text: string,
+  extra: Record<string, unknown> = {},
+  from: Record<string, unknown> = botUser(USER_ID, 'sergm'),
+): unknown {
+  // In a private chat the chat id is the user id — that is what the flow compares
+  // against ADMIN_CHAT_ID, so the fake has to keep them consistent.
+  const chatId = typeof from.id === 'number' ? from.id : USER_ID
+  return {
+    update_id: 1,
+    message: {
+      message_id: 10,
+      date: 0,
+      chat: { id: chatId, type: 'private' },
+      from,
+      text,
+      ...extra,
+    },
+  }
+}
+
+function callbackUpdate(data: string): unknown {
+  return {
+    update_id: 2,
+    callback_query: {
+      id: 'cb-1',
+      data,
+      from: botUser(USER_ID, 'sergm'),
+      message: {
+        message_id: 11,
+        date: 0,
+        chat: { id: USER_ID, type: 'private' },
+        from: botUser(USER_ID, 'sergm'),
+        text: '👋 Привет!',
+      },
+    },
+  }
+}
+
+/** Payload of the first call to `method`. */
+function firstCall(calls: readonly ApiCall[], method: string): Record<string, unknown> {
+  const call = calls.find((candidate) => candidate.method === method)
+  assert.ok(call !== undefined, `expected a ${method} call`)
+  return call.payload
+}
+
+function methodNames(calls: readonly ApiCall[]): string[] {
+  return calls.map((call) => call.method)
+}
+
+describe('feedback flow — entry points', () => {
+  test('/start sends the welcome keyboard with the mini app and the feedback button', async () => {
+    const { callApi, calls } = recordingApi()
+
+    const outcome = await handleFeedbackUpdate(messageUpdate('/start'), ENV, callApi)
+
+    assert.equal(outcome, 'start')
+    assert.deepEqual(methodNames(calls), ['sendMessage'])
+
+    const payload = firstCall(calls, 'sendMessage')
+    assert.equal(payload.chat_id, USER_ID)
+    const keyboard = payload.reply_markup as { inline_keyboard: unknown[][] }
+    const [row] = keyboard.inline_keyboard
+    assert.equal(row.length, 2)
+    assert.deepEqual(row[0], {
+      text: '🧮 Открыть калькулятор',
+      web_app: { url: DEFAULT_WEB_APP_URL },
+    })
+    assert.deepEqual(row[1], {
+      text: '🛠 Сообщить о баге / Идея',
+      callback_data: START_FEEDBACK_CALLBACK,
+    })
+  })
+
+  test('/start feedback and /feedback both answer with the force-reply prompt', async () => {
+    for (const command of ['/start feedback', '/feedback', '/feedback@BikeTPCbot']) {
+      const { callApi, calls } = recordingApi()
+
+      const outcome = await handleFeedbackUpdate(messageUpdate(command), ENV, callApi)
+
+      assert.equal(outcome, 'feedback_prompt', command)
+      assert.deepEqual(methodNames(calls), ['sendMessage'])
+
+      const payload = firstCall(calls, 'sendMessage')
+      assert.equal(payload.chat_id, USER_ID)
+      assert.equal(payload.text, FEEDBACK_PROMPT_TEXT)
+      assert.deepEqual(payload.reply_markup, {
+        force_reply: true,
+        selective: true,
+        input_field_placeholder: FEEDBACK_PROMPT_PLACEHOLDER,
+      })
+    }
+  })
+
+  test('the start_feedback button is answered and then prompts for the report', async () => {
+    const { callApi, calls } = recordingApi()
+
+    const outcome = await handleFeedbackUpdate(
+      callbackUpdate(START_FEEDBACK_CALLBACK),
+      ENV,
+      callApi,
+    )
+
+    assert.equal(outcome, 'feedback_prompt')
+    assert.deepEqual(methodNames(calls), ['answerCallbackQuery', 'sendMessage'])
+    assert.equal(firstCall(calls, 'answerCallbackQuery').callback_query_id, 'cb-1')
+    assert.equal(firstCall(calls, 'sendMessage').text, FEEDBACK_PROMPT_TEXT)
+  })
+
+  test('unrelated callback data and unknown commands stay untouched', async () => {
+    for (const update of [callbackUpdate('donate'), messageUpdate('/help'), messageUpdate('/')]) {
+      const { callApi, calls } = recordingApi()
+
+      const outcome = await handleFeedbackUpdate(update, ENV, callApi)
+
+      assert.equal(outcome, 'ignored')
+      assert.deepEqual(calls, [])
+    }
+  })
+})
+
+describe('feedback flow — forwarding to the developer', () => {
+  test('a plain message is copied to ADMIN_CHAT_ID and acknowledged to the user', async () => {
+    const { callApi, calls } = recordingApi()
+
+    const outcome = await handleFeedbackUpdate(
+      messageUpdate('Калькулятор занижает давление на 29"'),
+      ENV,
+      callApi,
+    )
+
+    assert.equal(outcome, 'feedback_forwarded')
+    assert.deepEqual(methodNames(calls), ['sendMessage', 'copyMessage', 'sendMessage'])
+
+    const header = String(firstCall(calls, 'sendMessage').text)
+    assert.equal(header, '📩 Новое обращение [UID:424242] от Сергей М (@sergm):')
+    assert.match(header, /\[UID:(\d+)\]/)
+    assert.equal(firstCall(calls, 'sendMessage').chat_id, ADMIN_CHAT_ID)
+
+    const copy = firstCall(calls, 'copyMessage')
+    assert.equal(copy.chat_id, ADMIN_CHAT_ID)
+    assert.equal(copy.from_chat_id, USER_ID)
+    assert.equal(copy.message_id, 10)
+
+    const thanks = calls[2]
+    assert.equal(thanks.method, 'sendMessage')
+    assert.equal(thanks.payload.chat_id, USER_ID)
+    assert.equal(thanks.payload.text, FEEDBACK_THANKS_TEXT)
+  })
+
+  test('a screenshot is forwarded with its caption and an anonymous user is labelled', async () => {
+    const { callApi, calls } = recordingApi()
+
+    const outcome = await handleFeedbackUpdate(
+      messageUpdate('', { photo: [{ file_id: 'photo-1' }], caption: 'Вот баг' }, botUser(USER_ID)),
+      ENV,
+      callApi,
+    )
+
+    assert.equal(outcome, 'feedback_forwarded')
+    assert.equal(
+      firstCall(calls, 'sendMessage').text,
+      '📩 Новое обращение [UID:424242] от Сергей М (@без_username):',
+    )
+    assert.equal(firstCall(calls, 'copyMessage').message_id, 10)
+  })
+
+  test('a payment receipt is not feedback and produces no Bot API call', async () => {
+    const { callApi, calls } = recordingApi()
+
+    const outcome = await handleFeedbackUpdate(
+      messageUpdate('', {
+        successful_payment: { currency: 'XTR', total_amount: 26, telegram_payment_charge_id: 'x' },
+      }),
+      ENV,
+      callApi,
+    )
+
+    assert.equal(outcome, 'ignored')
+    assert.deepEqual(calls, [])
+  })
+
+  test('a failing transport reports the calm failure line and never throws', async () => {
+    const { callApi, calls } = recordingApi(false)
+
+    const outcome = await handleFeedbackUpdate(messageUpdate('Не работает'), ENV, callApi)
+
+    assert.equal(outcome, 'error')
+    assert.equal(calls[calls.length - 1].payload.text, FEEDBACK_DELIVERY_FAILED_TEXT)
+  })
+
+  test('without ADMIN_CHAT_ID the flow is a no-op but /start still works', async () => {
+    const { callApi, calls } = recordingApi()
+
+    const outcome = await handleFeedbackUpdate(messageUpdate('Есть идея'), {}, callApi)
+    assert.equal(outcome, 'ignored')
+    assert.deepEqual(calls, [])
+
+    // A non-numeric value is treated exactly like a missing variable.
+    const invalid = recordingApi()
+    assert.equal(
+      await handleFeedbackUpdate(messageUpdate('Есть идея'), { ADMIN_CHAT_ID: 'not-a-number' }, invalid.callApi),
+      'ignored',
+    )
+    assert.deepEqual(invalid.calls, [])
+
+    const start = recordingApi()
+    assert.equal(await handleFeedbackUpdate(messageUpdate('/start'), {}, start.callApi), 'start')
+    assert.deepEqual(methodNames(start.calls), ['sendMessage'])
+  })
+
+  test('the developer’s own messages are never forwarded to the developer', async () => {
+    const { callApi, calls } = recordingApi()
+
+    const outcome = await handleFeedbackUpdate(
+      messageUpdate('заметка себе', {}, botUser(Number(ADMIN_CHAT_ID), 'sergm')),
+      ENV,
+      callApi,
+    )
+
+    assert.equal(outcome, 'ignored')
+    assert.deepEqual(calls, [])
+  })
+
+  test('a reply to a forwarded header is delivered to the user with the dev prefix', async () => {
+    const { callApi, calls } = recordingApi()
+
+    const outcome = await handleFeedbackUpdate(
+      messageUpdate(
+        'Спасибо, поправим в следующем релизе!',
+        {
+          reply_to_message: {
+            message_id: 12,
+            date: 0,
+            chat: { id: Number(ADMIN_CHAT_ID), type: 'private' },
+            text: '📩 Новое обращение [UID:424242] от Сергей М (@sergm):',
+          },
+        },
+        botUser(Number(ADMIN_CHAT_ID)),
+      ),
+      ENV,
+      callApi,
+    )
+
+    assert.equal(outcome, 'feedback_reply')
+    assert.deepEqual(methodNames(calls), ['sendMessage', 'sendMessage'])
+
+    assert.equal(calls[0].payload.chat_id, USER_ID)
+    assert.equal(
+      calls[0].payload.text,
+      `${FEEDBACK_REPLY_PREFIX}Спасибо, поправим в следующем релизе!`,
+    )
+    assert.equal(calls[1].payload.chat_id, ADMIN_CHAT_ID)
+    assert.equal(calls[1].payload.text, FEEDBACK_REPLY_CONFIRM_TEXT)
+  })
+
+  test('a reply without a [UID:] header is not a developer answer', async () => {
+    const { callApi, calls } = recordingApi()
+
+    const outcome = await handleFeedbackUpdate(
+      messageUpdate(
+        'ок',
+        {
+          reply_to_message: {
+            message_id: 12,
+            date: 0,
+            chat: { id: Number(ADMIN_CHAT_ID), type: 'private' },
+            text: 'просто сообщение',
+          },
+        },
+        botUser(Number(ADMIN_CHAT_ID)),
+      ),
+      ENV,
+      callApi,
+    )
+
+    assert.equal(outcome, 'ignored')
+    assert.deepEqual(calls, [])
+  })
+})
+
+interface BotApiCall {
+  readonly method: string
+  readonly payload: Record<string, unknown>
+}
+
+interface FetchScope {
+  fetch: (input: string, init?: { readonly body?: unknown }) => Promise<Response>
+}
+
+function webhookRequest(body: unknown): Request {
+  return new Request('https://tire-pressure-calc.vercel.app/api/webhook', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+}
+
+/**
+ * Swaps `globalThis.fetch` for one test (the only network seam of
+ * `server/stars-worker.ts`) and records every Bot API call it sees.
+ */
+async function withBotApiStub<T>(
+  respond: (method: string) => unknown,
+  run: () => Promise<T>,
+): Promise<{ calls: BotApiCall[]; result: T }> {
+  const scope = globalThis as unknown as FetchScope
+  const original = scope.fetch
+  const calls: BotApiCall[] = []
+
+  scope.fetch = (input, init) => {
+    const method = input.slice(input.lastIndexOf('/') + 1)
+    const rawBody = typeof init?.body === 'string' ? init.body : '{}'
+    calls.push({ method, payload: JSON.parse(rawBody) as Record<string, unknown> })
+    return Promise.resolve(
+      new Response(JSON.stringify(respond(method)), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    )
+  }
+
+  try {
+    return { calls, result: await run() }
+  } finally {
+    scope.fetch = original
+  }
+}
+
+async function readJsonResponse(response: Response): Promise<Record<string, unknown>> {
+  return (await response.json()) as Record<string, unknown>
+}
+
+describe('webhook — the existing Telegram Stars handlers keep working', () => {
+  test('pre_checkout_query is still confirmed with ok: true', async () => {
+    const { calls, result } = await withBotApiStub(
+      () => ({ ok: true, result: true }),
+      () =>
+        handleStarsRequest(
+          webhookRequest({
+            update_id: 3,
+            pre_checkout_query: { id: 'q-42', invoice_payload: 'stars-support:26:1' },
+          }),
+          { BOT_TOKEN },
+        ),
+    )
+
+    assert.equal(result.status, 200)
+    assert.deepEqual(await readJsonResponse(result), { ok: true, handled: 'pre_checkout_query' })
+    assert.deepEqual(calls, [
+      { method: 'answerPreCheckoutQuery', payload: { pre_checkout_query_id: 'q-42', ok: true } },
+    ])
+  })
+
+  test('successful_payment is acknowledged without any Bot API call', async () => {
+    const { calls, result } = await withBotApiStub(
+      () => ({ ok: true }),
+      () =>
+        handleStarsRequest(
+          webhookRequest(
+            messageUpdate('', {
+              successful_payment: { currency: 'XTR', total_amount: 26, invoice_payload: 'stars-support:26:1' },
+            }),
+          ),
+          { BOT_TOKEN, ADMIN_CHAT_ID },
+        ),
+    )
+
+    assert.equal(result.status, 200)
+    assert.deepEqual(await readJsonResponse(result), { ok: true, handled: 'ignored' })
+    assert.deepEqual(calls, [])
+  })
+
+  test('createInvoiceLink still produces a Stars invoice link', async () => {
+    const { calls, result } = await withBotApiStub(
+      () => ({ ok: true, result: 'https://t.me/$invoice-1' }),
+      () =>
+        handleStarsRequest(
+          new Request('https://tire-pressure-calc.vercel.app/api/create-invoice', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ amount: 26 }),
+          }),
+          { BOT_TOKEN },
+        ),
+    )
+
+    assert.equal(result.status, 200)
+    assert.deepEqual(await readJsonResponse(result), { invoiceUrl: 'https://t.me/$invoice-1' })
+    assert.equal(calls.length, 1)
+    assert.equal(calls[0].method, 'createInvoiceLink')
+    assert.equal(calls[0].payload.currency, 'XTR')
+    assert.equal(calls[0].payload.provider_token, '')
+    assert.deepEqual(calls[0].payload.prices, [{ label: 'Поддержка калькулятора', amount: 26 }])
+  })
+
+  test('a plain message now travels through the feedback flow in the same webhook', async () => {
+    const { calls, result } = await withBotApiStub(
+      () => ({ ok: true }),
+      () => handleStarsRequest(webhookRequest(messageUpdate('Есть баг')), { BOT_TOKEN, ADMIN_CHAT_ID }),
+    )
+
+    assert.equal(result.status, 200)
+    assert.deepEqual(await readJsonResponse(result), { ok: true, handled: 'feedback_forwarded' })
+    assert.deepEqual(
+      calls.map((call) => call.method),
+      ['sendMessage', 'copyMessage', 'sendMessage'],
+    )
+    assert.equal(calls[0].payload.chat_id, ADMIN_CHAT_ID)
+    assert.equal(calls[1].payload.from_chat_id, USER_ID)
+  })
+
+  test('without BOT_TOKEN the webhook still refuses every request', async () => {
+    const { calls, result } = await withBotApiStub(
+      () => ({ ok: true }),
+      () => handleStarsRequest(webhookRequest(messageUpdate('/start')), {}),
+    )
+
+    assert.equal(result.status, 500)
+    assert.deepEqual(await readJsonResponse(result), {
+      ok: false,
+      error: 'BOT_TOKEN is not configured',
+    })
+    assert.deepEqual(calls, [])
+  })
+})

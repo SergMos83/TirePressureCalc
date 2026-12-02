@@ -1,17 +1,20 @@
 /**
  * Vercel route — `https://<project>.vercel.app/api/webhook`
  *
- * Telegram update sink for the Stars donation flow. Register it once with
+ * Telegram update sink for the Stars donation flow and the feedback flow.
+ * Register it once with
  *
  *   https://api.telegram.org/bot<BOT_TOKEN>/setWebhook?url=https://<project>.vercel.app/api/webhook
  *
- * `pre_checkout_query` updates are delegated to `server/stars-worker.ts`, which
- * answers `answerPreCheckoutQuery { ok: true }` immediately (Telegram requires
- * an answer within 10 seconds). Other updates (`successful_payment`, `/start`)
- * are acknowledged with a plain `{ ok: true }`, so Telegram never retries them.
+ * `pre_checkout_query` updates are answered with `answerPreCheckoutQuery
+ * { ok: true }` immediately (Telegram requires an answer within 10 seconds);
+ * `successful_payment`, `/start`, `/feedback`, the `start_feedback` button and
+ * plain user messages are handled by `server/feedback.ts`. Every update is
+ * acknowledged with a 2xx, so Telegram never retries them.
  *
- * Runtime / secrets: see `api/create-invoice.ts` — Edge runtime, `BOT_TOKEN`
- * from the Vercel project environment variables.
+ * Runtime / secrets: see `api/create-invoice.ts` — Edge runtime, `BOT_TOKEN`,
+ * `ALLOWED_ORIGIN`, `ADMIN_CHAT_ID` and `WEB_APP_URL` from the Vercel project
+ * environment variables.
  */
 
 import type { StarsWorkerEnv } from '../server/stars-worker'
@@ -37,5 +40,10 @@ function readEnv(): StarsWorkerEnv {
   return {
     BOT_TOKEN: process.env.BOT_TOKEN,
     ALLOWED_ORIGIN: process.env.ALLOWED_ORIGIN,
+    // Optional: a numeric developer id enables the feedback flow. Unset, empty
+    // or non-numeric values are ignored by `server/feedback.ts`, so the Stars
+    // handlers keep working with this variable missing entirely.
+    ADMIN_CHAT_ID: process.env.ADMIN_CHAT_ID,
+    WEB_APP_URL: process.env.WEB_APP_URL,
   }
 }

@@ -39,3 +39,8 @@
 - Summary: 12 стресс-сценариев переписаны на действующий API (`calculateTirePressure` + `CalculationInput`/`WheelSpec` вместо несуществующих `calculatePressure`/`validateInput`/`TireInput`), добавлены проверки safety-window, hookless-капа, клампов ширины/веса/температуры и монотонности.
 - Build: ok (81/81 тестов, lint 0 ошибок, `vite build` ok)
 
+## 2026-12-02 — v2.0 Step 12: Feedback Flow in the Existing Bot Webhook & Mini App
+- Files: созданы `server/feedback.ts`, `src/core/__tests__/feedback.test.ts`; изменены `server/stars-worker.ts`, `api/webhook.ts`, `src/telegram/webApp.ts`, `src/App.tsx`, `src/core/appInfo.ts`, `scripts/ts-alias-loader.mjs`, `vite.config.ts`, `server/README.md`, `AGENT_LOG.md`.
+- Summary: тот же `/api/webhook` теперь ведёт и обратную связь — `/start` с клавиатурой (калькулятор + «🛠 Сообщить о баге / Идея»), `/feedback` / `/start feedback` / callback `start_feedback` с `force_reply`, пересылка `sendMessage`-заголовка `[UID:<id>]` + `copyMessage` на новую переменную Vercel `ADMIN_CHAT_ID` (опционально `WEB_APP_URL`) и ответ разработчика одним reply; без `ADMIN_CHAT_ID` поток молчит, Stars-ветки (`createInvoiceLink`, `pre_checkout_query`, `successful_payment`) не изменены, футер мини-приложения получил ссылку `t.me/BikeTPCbot?start=feedback`, а `vite.config.ts` отдаёт `base: '/'` только на Vercel (`VERCEL=1`) и сохраняет `'./'` для GitHub Pages.
+- Build: ok (`npm test` 98/98, lint 0 ошибок / 0 предупреждений на 34 файлах, `tsc -b` + `vite build` 39 модулей).
+

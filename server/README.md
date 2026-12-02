@@ -24,11 +24,29 @@ Stars invoices always use `currency: "XTR"` and `provider_token: ""`
 | Name             | Required | Description                                                        |
 | ---------------- | -------- | ------------------------------------------------------------------ |
 | `BOT_TOKEN`      | yes      | Bot token from [@BotFather](https://t.me/BotFather). Secret only.  |
-| `ALLOWED_ORIGIN` | no       | CORS origin, e.g. `https://<user>.github.io`. Defaults to `*`.     |
+| `ALLOWED_ORIGIN` | no       | CORS origin, e.g. `https://<project>.vercel.app`. Defaults to `*`. |
+| `ADMIN_CHAT_ID`  | no       | Numeric Telegram user id that receives feedback / bug reports.     |
+| `WEB_APP_URL`    | no       | Mini App URL used by the `/start` keyboard (default below).        |
 
 Never commit the token: it goes into the runtime secret store (below) and only
 there. The handler reads it with `env.BOT_TOKEN` and refuses to start a request
 without it.
+
+## Feedback / bug-report flow (`server/feedback.ts`)
+
+The same webhook doubles as the bot's update sink. It is stateless — nothing is
+stored — and it is a no-op unless `ADMIN_CHAT_ID` is a numeric id.
+
+| Trigger                                   | Result                                                        |
+| ----------------------------------------- | ------------------------------------------------------------- |
+| `/start`                                  | Welcome message + inline keyboard (calculator · 🛠 feedback)   |
+| `/start feedback`, `/feedback`            | `force_reply` prompt «Опишите баг или идею...»                |
+| Inline button `start_feedback`            | Callback answered, then the same prompt                       |
+| Any other user message (text / screenshot) | Header `[UID:<id>]` + `copyMessage` to `ADMIN_CHAT_ID`, thank-you to the user |
+| Developer replies to that header           | Reply delivered to the user as «💬 Ответ разработчика:»        |
+
+`successful_payment` and `pre_checkout_query` are handled before the feedback
+flow and keep their previous behaviour untouched; unknown commands are ignored.
 
 ## Deploy on Cloudflare Workers (free plan)
 
@@ -110,8 +128,10 @@ Steps:
 
 1. **Settings → Environment Variables** → add `BOT_TOKEN` (Production and
    Preview). Never put it in a committed file.
-2. Optional: add `ALLOWED_ORIGIN` (e.g. `https://sergmos83.github.io`) to pin
-   CORS to the real frontend.
+2. Optional: add `ALLOWED_ORIGIN` (e.g. `https://tire-pressure-calc.vercel.app`) to
+   pin CORS to the real frontend, `ADMIN_CHAT_ID` (your numeric user id) to
+   enable the feedback flow, and `WEB_APP_URL` if the `/start` keyboard should
+   point at a non-default deployment.
 3. Redeploy, then check the endpoint (a `500` with
    `"BOT_TOKEN is not configured"` means step 1 was missed):
 

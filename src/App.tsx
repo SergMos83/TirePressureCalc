@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import CalculatorForm from '@/components/CalculatorForm'
 import ResultDisplay from '@/components/ResultDisplay'
-import { APP_TITLE } from '@/core/appInfo'
+import { APP_TITLE, FEEDBACK_BOT_URL } from '@/core/appInfo'
 import { calculateTirePressure } from '@/core/calculator'
 import {
   DEFAULT_INPUT,
@@ -11,7 +11,7 @@ import {
 } from '@/core/defaults'
 import { hasUnsavedPresetChanges, resolveProSettings } from '@/core/inputState'
 import { loadUserData, saveUserData } from '@/services/storage'
-import { initTelegramWebApp, triggerHapticNotification } from '@/telegram/webApp'
+import { initTelegramWebApp, openTelegramLink, triggerHapticNotification } from '@/telegram/webApp'
 import type {
   BikeProfile,
   BikeSetup,
@@ -42,6 +42,9 @@ const COMPACT_UPDATE_BUTTON_CLASS =
   'flex-1 rounded border border-app-accent bg-app-accent px-2 py-1 text-xs font-medium text-app-accent-text active:opacity-80'
 const COMPACT_DANGER_BUTTON_CLASS =
   'flex-1 rounded border border-red-500/60 bg-app-surface px-2 py-1 text-xs text-red-500 active:opacity-80'
+/** Footer feedback link: quiet by design, so it never competes with the form CTA. */
+const FEEDBACK_LINK_CLASS =
+  'rounded px-2 py-1 text-xs text-app-muted underline underline-offset-2 active:opacity-70'
 
 function App() {
   const [userData, setUserData] = useState<UserStorageSchema>(DEFAULT_USER_STORAGE)
@@ -213,6 +216,14 @@ function App() {
     })
   }
 
+  /**
+   * Bug reports and ideas go through the bot, not the mini app: the deep link
+   * sends `/start feedback`, which the webhook answers with a reply prompt.
+   */
+  const handleOpenFeedback = () => {
+    openTelegramLink(FEEDBACK_BOT_URL)
+  }
+
   return (
     <main className="mx-auto flex min-h-screen w-full max-w-md flex-col gap-4 bg-app-bg p-4 text-app-text">
       <h1 className="text-lg font-semibold">{APP_TITLE}</h1>
@@ -283,6 +294,12 @@ function App() {
           </div>
         )}
       </CalculatorForm>
+
+      <footer className="mt-auto flex justify-center pt-2">
+        <button className={FEEDBACK_LINK_CLASS} onClick={handleOpenFeedback} type="button">
+          Нашли баг или есть идея? Написать в бот
+        </button>
+      </footer>
     </main>
   )
 }

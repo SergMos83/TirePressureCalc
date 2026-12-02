@@ -189,4 +189,68 @@ function copyWithTextareaFallback(text: string): boolean {
   }
 }
 
+/** Structural view of the client API used by `openTelegramLink`. */
+interface TelegramWebAppLinks {
+  readonly openTelegramLink?: (url: string) => unknown
+}
+
+/**
+ * Opens a `https://t.me/…` link inside the Telegram client.
+ *
+ * `@telegram-apps/sdk` v3 ships no link helper, so the client method is called
+ * directly (Telegram's own `WebApp.openTelegramLink`); a plain desktop browser —
+ * or a client that throws — falls back to a new tab. Never throws: a link that
+ * cannot be opened must not break the calculator.
+ */
+export function openTelegramLink(url: string): void {
+  const target = url.trim()
+  if (target === '') {
+    return
+  }
+
+  try {
+    const webApp = readTelegramWebApp()
+    if (webApp !== null && typeof webApp.openTelegramLink === 'function') {
+      const result: unknown = webApp.openTelegramLink(target)
+      if (isPromiseLike(result)) {
+        // Newer clients return a promise; the UI never waits for the navigation.
+        void Promise.resolve(result).catch(() => undefined)
+      }
+      return
+    }
+  } catch {
+    // Fall through to the plain new-tab path below.
+  }
+
+  openInNewTab(target)
+}
+
+/** Reads `window.Telegram.WebApp` structurally (`window` is not typed here). */
+function readTelegramWebApp(): TelegramWebAppLinks | null {
+  const scope = globalThis as unknown as {
+    readonly Telegram?: { readonly WebApp?: TelegramWebAppLinks }
+  }
+  const webApp: unknown = scope.Telegram?.WebApp
+  if (typeof webApp !== 'object' || webApp === null) {
+    return null
+  }
+  return webApp as TelegramWebAppLinks
+}
+
+function isPromiseLike(value: unknown): value is PromiseLike<unknown> {
+  if (typeof value !== 'object' || value === null) {
+    return false
+  }
+  const then = (value as { then?: unknown }).then
+  return typeof then === 'function'
+}
+
+/** Desktop / outside-Telegram path: a normal new tab, no opener access. */
+function openInNewTab(url: string): void {
+  if (typeof window === 'undefined') {
+    return
+  }
+  window.open(url, '_blank', 'noopener,noreferrer')
+}
+
 

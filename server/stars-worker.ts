@@ -13,12 +13,21 @@
  *   POST /webhook        → `{ ok: true }`    (answers `pre_checkout_query`)
  *   GET  /               → health check
  *
+ * The webhook is also the bot's update sink: besides the Stars payment updates it
+ * serves the stateless feedback / bug-report flow of `./feedback` (`/start`
+ * keyboard, `/feedback`, `start_feedback` callback, forwarding to `ADMIN_CHAT_ID`
+ * and the one-tap developer reply). Payment updates are handled first and keep
+ * the exact behaviour they had before that flow was added.
+ *
  * The bot token comes exclusively from the `BOT_TOKEN` environment secret: it
  * is never read from the request and must never be committed to the repo.
  *
  * Note: Telegram invoices for Stars use `currency: "XTR"` and an empty
  * `provider_token` (Telegram is the payment provider itself).
  */
+
+import type { TelegramApiCaller } from './feedback'
+import { handleFeedbackUpdate } from './feedback'
 
 const TELEGRAM_API_BASE = 'https://api.telegram.org'
 
@@ -34,8 +43,15 @@ const INVOICE_PAYLOAD_PREFIX = 'stars-support'
 export interface StarsWorkerEnv {
   /** Bot token of the Mini App bot (`123456:ABC…`). Required. */
   readonly BOT_TOKEN?: string
-  /** Allowed CORS origin; defaults to `*` — set it to the GitHub Pages origin. */
+  /** Allowed CORS origin; defaults to `*` — set it to the deployment origin. */
   readonly ALLOWED_ORIGIN?: string
+  /**
+   * Numeric Telegram user id of the developer. Optional: without it the feedback
+   * flow stays inactive and the Stars handlers are unaffected.
+   */
+  readonly ADMIN_CHAT_ID?: string
+  /** Public HTTPS URL of the mini app for the `/start` keyboard. Optional. */
+  readonly WEB_APP_URL?: string
 }
 
 /** Subset of the Bot API answer that the handler inspects. */
@@ -139,6 +155,10 @@ async function createInvoice(
  * A `pre_checkout_query` must be answered within 10 seconds, so it is confirmed
  * immediately with `ok: true`. `message.successful_payment` needs no answer:
  * Telegram only requires a 2xx (this is where a shop would record the payment).
+ *
+ * Every other update (commands, plain messages, the feedback button) is handed to
+ * `handleFeedbackUpdate`, which never rejects and reports what it did in
+ * `{ handled }`. The stars behaviour above is untouched by that delegation.
  */
 async function handleWebhook(
   request: Request,
@@ -150,12 +170,23 @@ async function handleWebhook(
     return json({ ok: false, error: 'BOT_TOKEN is not configured' }, 500, headers)
   }
 
-  const queryId = readPreCheckoutQueryId(await readJson(request))
-  if (queryId === null) {
-    // successful_payment, /start, anything else — acknowledge and move on.
-    return json({ ok: true, handled: 'ignored' }, 200, headers)
+  const update = await readJson(request)
+  const queryId = readPreCheckoutQueryId(update)
+  if (queryId !== null) {
+    return answerPreCheckoutQuery(botToken, queryId, headers)
   }
 
+  const handled = await handleFeedbackUpdate(update, env, botApiCaller(botToken))
+  // successful_payment, /start, anything else — acknowledge and move on.
+  return json({ ok: true, handled }, 200, headers)
+}
+
+/** Confirms a `pre_checkout_query` so the Stars payment sheet opens. */
+async function answerPreCheckoutQuery(
+  botToken: string,
+  queryId: string,
+  headers: Record<string, string>,
+): Promise<Response> {
   const answer = await callTelegramApi(botToken, 'answerPreCheckoutQuery', {
     pre_checkout_query_id: queryId,
     ok: true,
@@ -165,6 +196,17 @@ async function handleWebhook(
   }
 
   return json({ ok: true, handled: 'pre_checkout_query' }, 200, headers)
+}
+
+/**
+ * Boolean view of `callTelegramApi` for `./feedback`: the flow only needs to know
+ * whether Telegram accepted the call, never why it did not.
+ */
+function botApiCaller(botToken: string): TelegramApiCaller {
+  return async (method, payload) => {
+    const answer = await callTelegramApi(botToken, method, payload)
+    return answer !== null && answer.ok
+  }
 }
 
 function corsHeaders(env: StarsWorkerEnv): Record<string, string> {
