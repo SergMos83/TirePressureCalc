@@ -1,3 +1,6 @@
+import { formatMeasuredTireWidth, formatTireWidthLabel } from '@/core/tireWidth'
+import type { TireWidthUnit } from '@/types/calculator'
+
 interface WheelProfile {
   readonly title: string
   readonly nominalMm: number
@@ -8,6 +11,8 @@ interface WheelProfile {
 interface TireCrossSectionProps {
   front: WheelProfile
   rear: WheelProfile
+  /** Active width unit of the form (`мм` / `дюймы`). */
+  widthUnit: TireWidthUnit
   /** `false`: caliper mode — the effective width equals the entered width. */
   estimateRimInflation: boolean
 }
@@ -25,6 +30,7 @@ const HEIGHT_RATIO = 0.9
 export default function TireCrossSection({
   front,
   rear,
+  widthUnit,
   estimateRimInflation,
 }: TireCrossSectionProps) {
   const largestMm = Math.max(front.nominalMm, front.effectiveMm, rear.nominalMm, rear.effectiveMm)
@@ -33,8 +39,8 @@ export default function TireCrossSection({
   return (
     <figure className="flex flex-col gap-2">
       <div className="grid grid-cols-2 gap-3">
-        <Section profile={front} scale={scale} />
-        <Section profile={rear} scale={scale} />
+        <Section profile={front} scale={scale} widthUnit={widthUnit} />
+        <Section profile={rear} scale={scale} widthUnit={widthUnit} />
       </div>
       <figcaption className="text-xs leading-relaxed text-app-muted text-pretty">
         {estimateRimInflation
@@ -45,17 +51,27 @@ export default function TireCrossSection({
   )
 }
 
-function Section({ profile, scale }: { profile: WheelProfile; scale: number }) {
+function Section({
+  profile,
+  scale,
+  widthUnit,
+}: {
+  profile: WheelProfile
+  scale: number
+  widthUnit: TireWidthUnit
+}) {
   const rimHalf = (Math.min(profile.rimInnerMm, profile.effectiveMm * 0.9) * scale) / 2
   const nominal = casingPath(profile.nominalMm * scale, rimHalf)
   const effective = casingPath(profile.effectiveMm * scale, rimHalf)
-  const delta = profile.effectiveMm - profile.nominalMm
-  const deltaText = Math.abs(delta) < 0.05 ? '±0' : `${delta > 0 ? '+' : '−'}${Math.abs(delta).toFixed(1)}`
+  const nominalLabel = formatTireWidthLabel(profile.nominalMm, widthUnit)
+  const effectiveLabel = formatMeasuredTireWidth(profile.effectiveMm, widthUnit)
+  // In caliper mode both widths are the same number, so one value is enough.
+  const showsTwoWidths = Math.abs(profile.effectiveMm - profile.nominalMm) >= 0.05
 
   return (
     <div className="flex flex-col items-center gap-1 rounded-xl bg-app-bg p-2">
       <svg
-        aria-label={`${profile.title}: номинал ${profile.nominalMm} мм, на ободе ${profile.effectiveMm.toFixed(1)} мм`}
+        aria-label={`${profile.title}: номинал ${nominalLabel}, на ободе ${effectiveLabel}`}
         className="h-24 w-full text-app-accent"
         role="img"
         viewBox={`0 0 ${VIEW_WIDTH} 112`}
@@ -77,8 +93,13 @@ function Section({ profile, scale }: { profile: WheelProfile; scale: number }) {
       </svg>
       <p className="text-xs text-app-muted">{profile.title}</p>
       <p className="text-sm font-semibold text-app-text tabular-nums">
-        {profile.effectiveMm.toFixed(1)} мм{' '}
-        <span className="text-xs font-normal text-app-muted">({deltaText})</span>
+        {nominalLabel}
+        {showsTwoWidths && (
+          <>
+            {' → '}
+            <span className="text-xs font-normal text-app-muted">{effectiveLabel}</span>
+          </>
+        )}
       </p>
     </div>
   )

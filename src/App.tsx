@@ -19,7 +19,6 @@ import { loadUserData, saveUserData } from '@/services/storage'
 import {
   initTelegramWebApp,
   openTelegramLink,
-  triggerHapticImpact,
   triggerHapticNotification,
   triggerHapticSelection,
 } from '@/telegram/webApp'
@@ -104,14 +103,20 @@ function App() {
     void saveUserData(next)
   }
 
+  /**
+   * Every edit recalculates the result at once (no submit step), so the rider
+   * weight is persisted here instead of on a "Рассчитать" tap.
+   */
   const handleInputChange = (next: CalculationInput) => {
     setInput(next)
+    if (next.riderWeightKg !== input.riderWeightKg) {
+      persistUserData({ ...userData, riderWeightKg: next.riderWeightKg })
+    }
   }
 
   /**
-   * The result is already live, so the CTA only brings the card into view. The
-   * card is long, hence `block: 'start'`: the tap always gives visible feedback,
-   * even when the card is already partially on screen.
+   * The result is already live; this only brings the card into view. The card is
+   * long, hence `block: 'start'`: the jump always gives visible feedback.
    */
   const scrollToResult = () => {
     requestAnimationFrame(() => {
@@ -119,19 +124,7 @@ function App() {
     })
   }
 
-  /**
-   * Primary CTA. The numbers are recalculated on every edit, so the tap is a
-   * navigation action: a light impact confirms it and the result card scrolls
-   * into view for users who look for a "calculate" button.
-   */
-  const handleSubmit = () => {
-    triggerHapticImpact('light')
-    // Persists riderWeightKg along with the unchanged preferredUnit and lastSelectedBikeId.
-    persistUserData({ ...userData, riderWeightKg: input.riderWeightKg })
-    scrollToResult()
-  }
-
-  /** Sticky mini-bar tap: the same jump the submit button performs. */
+  /** Sticky mini-bar tap: the numbers stay one tap away deep inside the form. */
   const handleStickyResultTap = () => {
     triggerHapticSelection()
     scrollToResult()
@@ -319,7 +312,6 @@ function App() {
       <CalculatorForm
         onChange={handleInputChange}
         onTireWidthUnitChange={handleTireWidthUnitChange}
-        onSubmit={handleSubmit}
         tireWidthUnit={tireWidthUnit}
         value={input}
       >
@@ -329,6 +321,7 @@ function App() {
             input={input}
             onToggleUnit={handleToggleUnit}
             result={result}
+            tireWidthUnit={tireWidthUnit}
             unit={unit}
           />
         </div>

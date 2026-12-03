@@ -13,6 +13,7 @@ import {
   resolveMtbSuspension,
 } from '@/core/defaults'
 import { resolveProSettings } from '@/core/inputState'
+import { tireWidthToInches } from '@/core/tireWidth'
 import type {
   BikeType,
   CalculationInput,
@@ -22,7 +23,9 @@ import type {
   RidePriority,
   RimMaterial,
   SurfaceType,
+  TireWidthUnit,
   TubeType,
+  WheelDiameter,
   WheelSpec,
 } from '@/types/calculator'
 
@@ -50,6 +53,27 @@ export const CALCULATION_SIGNATURE = 'Посчитано в @BikeTPCbot'
 /** Emoji used when a stored preset carries an unknown discipline. */
 const FALLBACK_BIKE_EMOJI = '🚴'
 
+/** 1 bar = 14.5038 psi — the factor shared with the physics engine. */
+const PSI_PER_BAR = 14.5038
+
+/**
+ * Colloquial wheel captions used in the tire line (`29" × 2.25"`).
+ *
+ * 700c / 650b keep their ISO names — a quote would read as an inch fraction —
+ * while every numeric designation is quoted like riders write it.
+ */
+const WHEEL_DIAMETER_CAPTIONS: Record<WheelDiameter, string> = {
+  '700c': '700c',
+  '650b': '650b',
+  '32': '32"',
+  '29': '29"',
+  '27.5': '27.5"',
+  '26': '26"',
+  '24': '24"',
+  '20': '20"',
+  '16': '16"',
+}
+
 /** Russian labels come from the single source of truth in `@/core/defaults`. */
 const SURFACE_TYPE_LABELS: ReadonlyMap<SurfaceType, string> = new Map(
   SURFACE_TYPE_OPTIONS.map((option) => [option.value, option.label]),
@@ -70,19 +94,22 @@ const LUGGAGE_DISTRIBUTION_LABELS_MAP: ReadonlyMap<LuggageDistribution, string> 
 /**
  * Builds the chat-ready setup summary.
  *
- * Layout: header with the discipline emoji, weights, tire setup, the MTB frame
- * type (when the discipline has one), the pressure itself and then the optional
- * Pro-mode notes (luggage position, temperature compensation, the ride priority,
- * carbon rims, ETRTO hookless limit, per-width pressure ceiling) — one fact per
- * line, so it survives narrow Telegram bubbles.
+ * Layout: header with the discipline emoji, weights, tire setup (diameter in
+ * inches × width in the active unit), the MTB frame type (when the discipline
+ * has one), the pressure itself and then the optional Pro-mode notes (luggage
+ * position, temperature compensation, the ride priority, carbon rims, ETRTO
+ * hookless limit, per-width pressure ceiling) — one fact per line, so it
+ * survives narrow Telegram bubbles.
  * The block always ends with `CALCULATION_SIGNATURE`.
  *
  * @param input The setup that produced `result` (same one shown in the form).
  * @param result Output of `calculateTirePressure`.
+ * @param tireWidthUnit Unit of the tire width in the digest (`мм` by default).
  */
 export function formatCalculationSummary(
   input: CalculationInput,
   result: PressureResult,
+  tireWidthUnit: TireWidthUnit = 'mm',
 ): string {
   const bikeType = input.bike.bikeType
   const proSettings = resolveProSettings(input)
@@ -90,7 +117,13 @@ export function formatCalculationSummary(
   const lines: string[] = [
     `${emojiFor(bikeType)} Расчёт давления: ${bikeTypeLabel(bikeType)} (${labelOrValue(SURFACE_TYPE_LABELS, input.surface)})`,
     buildWeightLine(input),
-    buildTireLine(input.bike.frontWheel, input.bike.rearWheel),
+    buildTireLine(
+      input.bike.frontWheel,
+      input.bike.rearWheel,
+      tireWidthUnit,
+      // The rim width only matters while the engine actually corrects for it.
+      proSettings.isProMode && proSettings.estimateRimInflation,
+    ),
   ]
 
   const suspensionLine = buildMtbSuspensionLine(bikeType, input.mtbSuspension)
@@ -252,27 +285,59 @@ function buildWeightLine(input: CalculationInput): string {
 }
 
 /**
- * One line when both wheels share width and mounting (Basic mode or genuinely
+ * One line when both wheels share size and mounting (Basic mode or genuinely
  * identical wheels), two when Pro mode set them up differently.
  */
-function buildTireLine(frontWheel: WheelSpec, rearWheel: WheelSpec): string {
-  const frontTubeLabel = labelOrValue(TUBE_TYPE_LABELS, frontWheel.tubeType)
-  const rearTubeLabel = labelOrValue(TUBE_TYPE_LABELS, rearWheel.tubeType)
+function buildTireLine(
+  frontWheel: WheelSpec,
+  rearWheel: WheelSpec,
+  widthUnit: TireWidthUnit,
+  showRimWidth: boolean,
+): string {
+  const frontDetails = buildTireDetails(frontWheel, widthUnit, showRimWidth)
   const isSameSetup =
-    frontWheel.tireWidthMm === rearWheel.tireWidthMm && frontWheel.tubeType === rearWheel.tubeType
+    frontWheel.diameter === rearWheel.diameter &&
+    frontWheel.tireWidthMm === rearWheel.tireWidthMm &&
+    frontWheel.tubeType === rearWheel.tubeType &&
+    frontWheel.rimInnerWidthMm === rearWheel.rimInnerWidthMm
 
   if (isSameSetup) {
-    return `🛞 Покрышки: ${formatNumber(frontWheel.tireWidthMm)} мм (${frontTubeLabel})`
+    return `🛞 Покрышки: ${frontDetails}`
   }
 
-  return `🛞 Перед: ${formatNumber(frontWheel.tireWidthMm)} мм (${frontTubeLabel}) · Зад: ${formatNumber(rearWheel.tireWidthMm)} мм (${rearTubeLabel})`
+  const rearDetails = buildTireDetails(rearWheel, widthUnit, showRimWidth)
+  return `🛞 Перед: ${frontDetails} · Зад: ${rearDetails}`
+}
+
+/** `29" × 2.25" (Бескамерно, обод 30 мм)` — rim width only in rim-estimate mode. */
+function buildTireDetails(
+  wheel: WheelSpec,
+  widthUnit: TireWidthUnit,
+  showRimWidth: boolean,
+): string {
+  const diameter = WHEEL_DIAMETER_CAPTIONS[wheel.diameter] ?? wheel.diameter
+  const size = `${diameter} × ${formatShareWidth(wheel.tireWidthMm, widthUnit)}`
+  const details: string[] = [labelOrValue(TUBE_TYPE_LABELS, wheel.tubeType)]
+
+  if (showRimWidth) {
+    details.push(`обод ${formatNumber(wheel.rimInnerWidthMm)} мм`)
+  }
+
+  return `${size} (${details.join(', ')})`
+}
+
+/** Width in the active unit: integer-ish millimetres or 2-decimal inches. */
+function formatShareWidth(tireWidthMm: number, unit: TireWidthUnit): string {
+  return unit === 'in'
+    ? `${tireWidthToInches(tireWidthMm).toFixed(2)}"`
+    : `${formatNumber(tireWidthMm)} мм`
 }
 
 /** `🎯 Давление: Перед 4.7 bar (68 psi) · Зад 5.1 bar (74 psi)` */
 function buildPressureLine(result: PressureResult): string {
   return (
-    `🎯 Давление: Перед ${formatBar(result.front.bar)} bar (${Math.round(result.front.psi)} psi)` +
-    ` · Зад ${formatBar(result.rear.bar)} bar (${Math.round(result.rear.psi)} psi)`
+    `🎯 Давление: Перед ${formatBar(result.front.bar)} bar (${formatPsi(result.front.bar)} psi)` +
+    ` · Зад ${formatBar(result.rear.bar)} bar (${formatPsi(result.rear.bar)} psi)`
   )
 }
 
@@ -320,7 +385,19 @@ function formatNumber(value: number): string {
 
 /** Floatation pressures keep 2 decimals, everything else 1 (as in `ResultDisplay`). */
 function formatBar(bar: number): string {
-  return Math.abs(bar) < 1 ? bar.toFixed(2) : bar.toFixed(1)
+  const rounded = roundedBar(bar)
+  return Math.abs(rounded) < 1 ? rounded.toFixed(2) : rounded.toFixed(1)
+}
+
+/** PSI is derived from the rounded BAR, so `3.1 bar` always reads `45 psi`. */
+function formatPsi(bar: number): string {
+  return String(Math.round(roundedBar(bar) * PSI_PER_BAR))
+}
+
+/** BAR rounded exactly the way `ResultDisplay` shows it. */
+function roundedBar(bar: number): number {
+  const safe = Number.isFinite(bar) ? bar : 0
+  return Math.abs(safe) < 1 ? Math.round(safe * 100) / 100 : Math.round(safe * 10) / 10
 }
 
 /** `+20` / `-10`: the sign makes a temperature difference read at a glance. */

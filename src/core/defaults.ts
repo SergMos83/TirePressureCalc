@@ -53,7 +53,7 @@ export const BIKE_TYPE_OPTIONS: BikeTypeOption[] = [
   { value: 'dirt', label: 'Дёрт / Слоупстайл' },
   { value: 'fat', label: 'Фэтбайк' },
   { value: 'folding', label: 'Складной' },
-  { value: 'city', label: 'Городской' },
+  { value: 'city', label: 'Городской / Минивело / Складной' },
   { value: 'touring', label: 'Туринг' },
   { value: 'cargo', label: 'Каргобайк' },
 ]

@@ -13,7 +13,7 @@ import {
   triggerHapticImpact,
   triggerHapticNotification,
 } from '@/telegram/webApp'
-import type { CalculationInput, PressureResult, PressureUnit } from '@/types/calculator'
+import type { CalculationInput, PressureResult, PressureUnit, TireWidthUnit } from '@/types/calculator'
 
 /**
  * Result panel: the hero gauge card (front / rear pressure, BAR ⇄ PSI toggle,
@@ -27,6 +27,8 @@ import type { CalculationInput, PressureResult, PressureUnit } from '@/types/cal
 interface ResultDisplayProps {
   result: PressureResult | null
   unit: PressureUnit
+  /** Unit of the tire widths (`мм` / `дюймы`) — the form toggle owns it. */
+  tireWidthUnit: TireWidthUnit
   /** Form input — used only to explain the numbers (goal, temperatures). */
   input: CalculationInput
   onToggleUnit: () => void
@@ -61,6 +63,7 @@ const COPY_BUTTON_TONE_CLASS: Record<CopyState, string> = {
 export default function ResultDisplay({
   result,
   unit,
+  tireWidthUnit,
   input,
   onToggleUnit,
   cardRef,
@@ -87,7 +90,7 @@ export default function ResultDisplay({
   const hooklessLimited = result.frontHooklessLimited === true || result.rearHooklessLimited === true
   const widthCeilingLimited = result.maxWidthCeilingApplied === true
   const showComfortNote = proSettings.isProMode && proSettings.ridePriority === 'comfort'
-  const summary = formatCalculationSummary(input, result)
+  const summary = formatCalculationSummary(input, result, tireWidthUnit)
   const axleSplit = calculateAxleLoadSplit(input)
   const thermalAlerts = buildThermalAlerts(input, result, unit)
   const copyState: CopyState =
@@ -168,6 +171,7 @@ export default function ResultDisplay({
               effectiveMm: result.effectiveRearWidthMm,
               rimInnerMm: rearWheel.rimInnerWidthMm,
             }}
+            widthUnit={tireWidthUnit}
           />
         )}
       </div>

@@ -72,8 +72,7 @@ interface CalculatorFormProps {
   tireWidthUnit: TireWidthUnit
   onChange: (next: CalculationInput) => void
   onTireWidthUnitChange: (unit: TireWidthUnit) => void
-  onSubmit: () => void
-  /** Rendered right above the submit button — a fresh result pushes the button down. */
+  /** Rendered after the controls — the result card lives here (the result is live). */
   children?: ReactNode
 }
 
@@ -82,7 +81,6 @@ export default function CalculatorForm({
   tireWidthUnit,
   onChange,
   onTireWidthUnitChange,
-  onSubmit,
   children,
 }: CalculatorFormProps) {
   const isProMode = value.isProMode === true
@@ -205,10 +203,9 @@ export default function CalculatorForm({
   return (
     <form
       className="flex flex-col gap-4"
-      onSubmit={(event) => {
-        event.preventDefault()
-        onSubmit()
-      }}
+      // The result is recalculated on every edit, so there is no submit step:
+      // the handler only keeps Enter inside a field from reloading the mini app.
+      onSubmit={(event) => event.preventDefault()}
     >
       <SegmentedField
         ariaLabel="Режим расчёта"
@@ -409,12 +406,6 @@ export default function CalculatorForm({
       )}
 
       {children}
-      <button
-        className="min-h-12 rounded-2xl bg-app-accent text-base font-semibold text-app-accent-text shadow-sm active:opacity-80"
-        type="submit"
-      >
-        Рассчитать
-      </button>
     </form>
   )
 }

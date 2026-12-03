@@ -92,3 +92,9 @@
 - Files: создан `src/core/__tests__/surfaces.test.ts`; изменены `src/types/calculator.ts`, `src/core/{defaults,calculator,inputState,referenceDataset}.ts`, `src/services/storage.ts`, `src/components/CalculatorForm.tsx`, `src/core/__tests__/{calculator,v21Physics,v2StressMatrix,mtbSuspension}.test.ts`, `TASK.md`, `AGENT_LOG.md`.
 - Summary: баг `cobbles` (плато 0.98 от 34 мм давало гравийной 45 мм ~2.4 bar, как на сухом асфальте) заменён кривой `SURFACE_WIDTH_CURVES` 0.84@25 → 0.96@34 → 0.78@45 с жёстким капом 0.96 для ≥34 мм, поверхности сведены к 7 ключам (`mud_snow_sand` добавляет грязь, `gravel_light=0.88`, `mtb_trail=0.86`), миграция легаси-ключей `normalizeSurface()` в storage/форме + дефолтная поверхность по дисциплине (циклокросс → грязь).
 - Build: ok (`npm.cmd test` 124/124, oxlint 0/0 на 51 файле, `tsc -b` + `vite build` 54 модуля; бенчмарк 14/14, MAE 0.043 → 0.025 bar).
+
+## 2026-12-03 — v2.2.1 Step 22: Share Width Units, PSI Rounding & CTA Cleanup
+- Files: изменены `src/core/shareSummary.ts`, `src/core/tireWidth.ts`, `src/core/defaults.ts`, `src/components/ResultDisplay.tsx`, `src/components/result/TireCrossSection.tsx`, `src/components/result/pressureFormat.ts`, `src/components/CalculatorForm.tsx`, `src/App.tsx`, `AGENT_LOG.md`.
+- Summary: строка покрышек в сводке — `29" × 2.25"` / `20" × 43.7 мм` (диаметр колеса + ширина в активной единице, при разных колёсах две строки, в Pro с раздутием `обод 30 мм`), hero-карточка и кросс-секция показывают номинал → факт в мм/дюймах, psi везде выводится из округлённого bar (`3.1 bar → 45 psi`), `city` переименован в «Городской / Минивело / Складной», нижняя кнопка «Рассчитать» удалена (вес райдера сохраняется при правке).
+- Build: ok (oxlint 0 ошибок / 0 предупреждений на 51 файле, `tsc -b` + `vite build` 54 модуля)
+
