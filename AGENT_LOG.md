@@ -54,4 +54,9 @@
 - Summary: заголовок переведён на русский (`Давление в покрышках`) и получил приглушённый подзаголовок «Расчёт по весу и покрышке — точная настройка в Pro»; `APP_TITLE` больше не импортируется в `App.tsx`.
 - Build: ok (`npm.cmd test` 98/98, lint 0 ошибок / 0 предупреждений на 34 файлах, `tsc -b` + `vite build` 39 модулей)
 
+## 2026-12-03 — v2.0 Step 15: Pure Axle-Load Physics & Minivelo Calibration
+- Files: изменены `src/core/calculator.ts`, `src/types/calculator.ts`, `src/core/shareSummary.ts`, `src/components/CalculatorForm.tsx`, `src/core/__tests__/{calculator,mtbSuspension,rimInflation,v2StressMatrix}.test.ts`, `AGENT_LOG.md`.
+- Summary: убраны `chassisImpactFactor` (дисциплина задаёт только `frontWeightRatio` + 5 % разгрузку заднего колеса двухподвесом), введены кривая объёма `WIDTH_VOLUME_ANCHORS` вместо `WIDTH_EXPONENT`, BSD-показатель 0.35 → 0.15 по ширине и колоколообразная tubeless-кривая (2 % / 16 % на 38–48 мм / 7 % на 60 мм+); бенчмарк 12/12 (MAE 0.033 bar), minivelo 20"/59.7 мм — 1.9 / 2.2 bar.
+- Build: ok (`npm.cmd test` 100/100, lint 0/0, `tsc -b` + `vite build`)
+
 

@@ -241,9 +241,10 @@ export interface CalculationInput {
   luggageDistribution?: LuggageDistribution
   /**
    * MTB frame type. A hardtail (`'hardtail'`) has no shock, so its rigid rear
-   * triangle takes a 6 % bigger dynamic load and its steeper geometry shifts the
-   * rider slightly forward; a full-suspension frame (`'full_suspension'`) is the
-   * calibrated baseline. Only the four MTB disciplines read the field, and
+   * triangle takes ~5 % more dynamic load than the calibrated full-suspension
+   * baseline and its steeper geometry shifts the rider slightly forward; a
+   * full-suspension frame (`'full_suspension'`) is the baseline. Only the four MTB
+   * disciplines read the field, and
    * `resolveMtbSuspension()` in `@/core/defaults` supplies the discipline default
    * when it is missing.
    */

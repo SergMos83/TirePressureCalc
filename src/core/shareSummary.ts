@@ -220,7 +220,7 @@ function buildMtbSuspensionLine(
 
   const label = MTB_SUSPENSION_LABELS[suspension]
   return suspension === 'hardtail'
-    ? `🔧 Рама: ${label} (+6% к заднему колесу)`
+    ? `🔧 Рама: ${label} (+5% к заднему колесу)`
     : `🔧 Рама: ${label}`
 }
 
