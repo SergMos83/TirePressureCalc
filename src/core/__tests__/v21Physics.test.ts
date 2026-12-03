@@ -11,21 +11,26 @@ import type {
   CasingType,
   PressureResult,
   SurfaceType,
+  TubeType,
   WheelDiameter,
   WheelSpec,
 } from '@/types/calculator'
 
 /**
- * Tests of the v2.1 Step 16 physics refinements (`TASK.md`).
+ * Tests of the v2.1 Step 16 physics refinements and the Step 17 monotonicity
+ * guardrail (`TASK.md`).
  *
- * Three behaviours are pinned here, each through the public API:
+ * Four behaviours are pinned here, each through the public API:
  *
  *   1. the landing-impact multiplier is exactly `1` for every rolling discipline
  *      and sits in the calibrated 1.28–1.35 band for the three jump disciplines,
  *   2. `cobbles` and `roots` are width-dependent — a narrow casing is run softer
  *      than a wide one on the same rough surface, smoothly and monotonically,
  *   3. `referenceRimWidthMm` blends the ETRTO power law into the floatation line
- *      over 55–70 mm, so neither its value nor its derivative jumps there.
+ *      over 55–70 mm, so neither its value nor its derivative jumps there,
+ *   4. a wider casing never asks for more pressure on tarmac: the pressure is
+ *      strictly non-increasing across 18–135 mm in 0.5 mm steps, tubed and
+ *      tubeless alike (the tubeless-bell inversion guardrail of Step 17).
  */
 
 /** Rim profile / material shared by every wheel fixture. */
@@ -237,6 +242,60 @@ describe('v2.1 Step 16: smooth reference rim width curve', () => {
         `the slope at ${widthMm} mm must not jump: ${before.toFixed(4)} → ${after.toFixed(4)}`,
       )
     }
+  })
+})
+
+/** Width sweep of the Step 17 monotonicity guardrail. */
+const SWEEP_START_MM = 18
+const SWEEP_END_MM = 135
+const SWEEP_STEP_MM = 0.5
+
+/**
+ * One wheel of the sweep: the rim is its own ETRTO reference width, so
+ * `W_eff = W_nom` and the test measures the width law itself instead of a rim
+ * correction. Every other input stays at the calibrated neutral.
+ */
+function sweepWheel(tireWidthMm: number, tubeType: TubeType): WheelSpec {
+  return {
+    diameter: '700c',
+    tireWidthMm,
+    tubeType,
+    rimInnerWidthMm: referenceRimWidthMm(tireWidthMm),
+    casingType: 'standard',
+    ...RIM_PROFILE,
+  }
+}
+
+describe('v2.1 Step 17: strict width monotonicity', () => {
+  test('a wider casing never asks for more pressure (tubeless and tubed)', () => {
+    for (const tubeType of ['tubeless', 'tubes'] as const) {
+      const violations: string[] = []
+      let previousWidthMm = SWEEP_START_MM
+      let previousBar = run('road', 'tarmac', sweepWheel(previousWidthMm, tubeType)).front.bar
+
+      for (let widthMm = SWEEP_START_MM + SWEEP_STEP_MM; widthMm <= SWEEP_END_MM; widthMm += SWEEP_STEP_MM) {
+        const currentBar = run('road', 'tarmac', sweepWheel(widthMm, tubeType)).front.bar
+        if (currentBar > previousBar) {
+          violations.push(`${previousWidthMm} mm ${previousBar} bar → ${widthMm} mm ${currentBar} bar`)
+        }
+        previousWidthMm = widthMm
+        previousBar = currentBar
+      }
+
+      assert.deepEqual(violations, [], `${tubeType}: a wider casing asked for more pressure`)
+    }
+  })
+
+  test('the tubeless bell still separates a narrow from a wide casing', () => {
+    // Monotonicity alone would also be satisfied by a flat curve: the sweep has to
+    // keep the 18 → 135 mm relief the bell-shaped discount exists for.
+    const narrow = run('road', 'tarmac', sweepWheel(25, 'tubeless')).front.bar
+    const gravel = run('road', 'tarmac', sweepWheel(45, 'tubeless')).front.bar
+    const wide = run('road', 'tarmac', sweepWheel(120, 'tubeless')).front.bar
+
+    assert.ok(narrow > gravel, `a 45 mm casing must run softer than a 25 mm one: ${narrow} → ${gravel}`)
+    assert.ok(gravel > wide, `a 120 mm casing must run softer than a 45 mm one: ${gravel} → ${wide}`)
+    assert.ok(narrow - wide >= 3, `the width relief must stay visible: ${narrow} → ${wide}`)
   })
 })
 

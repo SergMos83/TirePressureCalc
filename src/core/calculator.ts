@@ -483,18 +483,42 @@ const TUBELESS_NARROW_DISCOUNT = 0.02
 const TUBELESS_PEAK_DISCOUNT = 0.16
 
 /**
- * Tubeless discount left at 60 mm and beyond.
+ * Tubeless discount left at 66 mm and beyond.
  *
- * A 60 mm+ casing carries enough air to survive a pinch flat with a tube too, so
+ * A 66 mm+ casing carries enough air to survive a pinch flat with a tube too, so
  * most of the tubeless advantage is gone again and only ~7 % remains.
  */
 const TUBELESS_WIDE_DISCOUNT = 0.07
 
-/** Effective widths of the bell: narrow end → peak plateau → wide end. */
+/**
+ * Effective widths of the bell: narrow end → peak plateau → wide end.
+ *
+ * The upper taper is deliberately stretched over `48 → 66 mm`: the tubed-relative
+ * factor `1 − tubelessDiscount(W)` *rises* while the taper falls, and that rise
+ * has to stay slower than the torus volume `G(W_eff)` of `WIDTH_VOLUME_ANCHORS`
+ * grows. With the shorter `48 → 60 mm` taper the factor outpaced `G` around
+ * 52–53 mm, so a wider casing was asked for marginally *more* pressure
+ * (`dP/dW > 0`) — the inversion the strictly non-increasing width test pins.
+ */
 const TUBELESS_NARROW_END_MM = 30
 const TUBELESS_PEAK_START_MM = 38
 const TUBELESS_PEAK_END_MM = 48
-const TUBELESS_WIDE_END_MM = 60
+const TUBELESS_WIDE_END_MM = 66
+
+/**
+ * Widths where the tubeless bell or the torus volume changes its behaviour.
+ *
+ * Both curves are smooth between these breakpoints, so they are the only places
+ * where `(1 − discount(W)) / G(W)` can turn around — which is exactly what the
+ * monotonicity guardrail below samples.
+ */
+const TUBELESS_GUARDRAIL_WIDTHS_MM: readonly number[] = [
+  ...WIDTH_VOLUME_ANCHORS.map((anchor) => anchor.widthMm),
+  TUBELESS_NARROW_END_MM,
+  TUBELESS_PEAK_START_MM,
+  TUBELESS_PEAK_END_MM,
+  TUBELESS_WIDE_END_MM,
+].sort((left, right) => left - right)
 
 
 /** Tubulars keep their classic +5 %: the silk casing runs firmer. */
@@ -517,7 +541,12 @@ const TUBULAR_COEFFICIENT = 1.05
  * effect rather than a frame label: the three jump/landing disciplines spend most
  * of a run in the air and put the whole rider mass into the casing on every
  * landing, so their casings have to sit firmer than the axle load alone asks for
- * (BMX race tires are pumped to 4.5–5.5 bar on a 44 mm casing). Every rolling
+ * (BMX race tires are pumped to 4.5–5.5 bar on a 44 mm casing). Only `bmx_race`
+ * is pinned by a verified chart: the `bmx_race_80` case (44 mm race casing,
+ * 4.90 bar rear) calibrated its 1.35. The `bmx_park` (1.30) and `dirt` (1.28)
+ * factors are *extrapolated* from that `bmx_race_80` calibration — one step lower
+ * each, because a park/street landing rolls away on a wider casing and a dirt
+ * jump is packed and smooth — so neither has a chart of its own. Every rolling
  * discipline keeps `1` and therefore pure axle-load physics.
  */
 interface DisciplinePhysicsProfile {
@@ -596,7 +625,9 @@ const SURFACE_COEFFICIENTS: Record<SurfaceType, number> = {
   // The SRAM AXS endurance chart asks essentially the same pressure on worn /
   // coarse pavement as on smooth tarmac (−2 %) once the casing is wide enough to
   // bridge the stones: the casing works just as hard, the rider simply slows
-  // down. Narrow casings are handled by the width transition below.
+  // down. Narrow casings are handled by the width transition below. That 0.98
+  // plateau is calibrated against SRAM's *worn pavement* data, not true Belgium
+  // pavé (see `SURFACE_WIDTH_TRANSITIONS`).
   cobbles: 0.98,
   gravel_light: 0.9,
   gravel_rough: 0.82,
@@ -637,8 +668,12 @@ interface SurfaceWidthTransition {
  * `cobbles` saturates at 34 mm instead of 48 mm, because the two verified
  * cobblestone charts are exactly this window: the SRAM AXS endurance case asks
  * ~98 % of its tarmac pressure on a 32 mm casing and the Frank Berto city case
- * the same on a 38 mm one. The relief is a narrow-casing effect — 25 mm road
- * casings at 0.84 taper up to the 0.98 plateau as soon as the casing can bridge
+ * the same on a 38 mm one. That 0.98-at-34-mm plateau is calibrated against
+ * SRAM's *worn pavement* data — coarse, patched tarmac — rather than true
+ * Belgium pavé (a Paris–Roubaix cobble sector is not in the verified dataset),
+ * so it deliberately stops at the −2 % the chart shows instead of pretending to
+ * model stone-by-stone punishment. The relief is a narrow-casing effect — 25 mm
+ * road casings at 0.84 taper up to the plateau as soon as the casing can bridge
  * the stones itself — so the measured values, not an arbitrary hand-off width,
  * define the plateau.
  */
@@ -1204,16 +1239,21 @@ export function maximumPressureBar(widthMm: number): number {
  * tubeless is bell-shaped in the air volume: on a narrow road casing the
  * rim-bottoming limit barely moves (`1 − TUBELESS_NARROW_DISCOUNT`), on a 38–48 mm
  * gravel / MTB casing the eliminated pinch flat is what allows the low pressures
- * the charts ask for (`1 − TUBELESS_PEAK_DISCOUNT`), and on a 60 mm+ casing the
+ * the charts ask for (`1 − TUBELESS_PEAK_DISCOUNT`), and on a 66 mm+ casing the
  * volume alone already prevents pinch flats, so the advantage shrinks back to
  * `1 − TUBELESS_WIDE_DISCOUNT`. Both transitions are smoothsteps, so no width
  * boundary ever produces a pressure step, and a foam insert takes another
  * `INSERT_PRESSURE_MULTIPLIER` off because it carries part of the load.
  *
+ * The falling taper is stretched over 48 → 66 mm rather than 48 → 60 mm so its
+ * pressure rise can never outrun the torus volume growth `G(W_eff)`: a wider
+ * tubeless casing stays strictly softer than a narrower one (see
+ * `TUBELESS_WIDE_END_MM`).
+ *
  * @example tubeTypeCoefficient('tubes', 40) // 1
  * @example tubeTypeCoefficient('tubeless', 28) // 0.98
  * @example tubeTypeCoefficient('tubeless', 43) // 0.84
- * @example tubeTypeCoefficient('tubeless', 61) // 0.93
+ * @example tubeTypeCoefficient('tubeless', 61) // 0.91
  * @example tubeTypeCoefficient('tubeless_insert', 45) // 0.756
  */
 function tubeTypeCoefficient(tubeType: TubeType, effectiveWidthMm: number): number {
@@ -1223,7 +1263,7 @@ function tubeTypeCoefficient(tubeType: TubeType, effectiveWidthMm: number): numb
   if (tubeType === 'tubular') {
     return TUBULAR_COEFFICIENT
   }
-  const base = 1 - tubelessDiscount(effectiveWidthMm)
+  const base = guardedTubelessCoefficient(effectiveWidthMm)
   return tubeType === 'tubeless_insert' ? base * INSERT_PRESSURE_MULTIPLIER : base
 }
 
@@ -1232,7 +1272,7 @@ function tubeTypeCoefficient(tubeType: TubeType, effectiveWidthMm: number): numb
  *
  * @example tubelessDiscount(28) // 0.02
  * @example tubelessDiscount(43) // 0.16
- * @example tubelessDiscount(61) // 0.07
+ * @example tubelessDiscount(61) // 0.09
  */
 function tubelessDiscount(effectiveWidthMm: number): number {
   if (effectiveWidthMm <= TUBELESS_PEAK_START_MM) {
@@ -1247,6 +1287,41 @@ function tubelessDiscount(effectiveWidthMm: number): number {
       (TUBELESS_WIDE_END_MM - TUBELESS_PEAK_END_MM),
   )
   return TUBELESS_PEAK_DISCOUNT + (TUBELESS_WIDE_DISCOUNT - TUBELESS_PEAK_DISCOUNT) * fall
+}
+
+/**
+ * Monotonicity guardrail of the tubeless bell (`v2.1 Step 17`).
+ *
+ * The pressure divides by the torus volume `widthVolumeEquivalentMm` *and*
+ * multiplies by `1 − tubelessDiscount`, and the two curves do not decelerate at
+ * the same width: `WIDTH_VOLUME_ANCHORS` has a calibrated plateau over ~57–63 mm
+ * where a wider casing adds almost no air, while the discount is still falling
+ * there. Even the stretched 48 → 66 mm taper therefore lifts
+ * `(1 − discount(W)) / G(W)` by a fraction of a per cent across that plateau and
+ * would ask a wider tubeless casing for *more* pressure.
+ *
+ * Both curves are smooth between `TUBELESS_GUARDRAIL_WIDTHS_MM`, so the running
+ * minimum of `(1 − discount(w)) × G(W) / G(w)` over those breakpoints is the
+ * exact cap that keeps a wider casing strictly softer. It binds only inside a
+ * volume plateau; everywhere else the bell itself already decreases.
+ *
+ * @example guardedTubelessCoefficient(43) // 0.84 (bell peak, no clamp)
+ * @example guardedTubelessCoefficient(62) // ~0.887 (57.1 mm plateau cap)
+ */
+function guardedTubelessCoefficient(effectiveWidthMm: number): number {
+  const volumeWidth = widthVolumeEquivalentMm(effectiveWidthMm)
+  let coefficient = 1 - tubelessDiscount(effectiveWidthMm)
+
+  for (const widthMm of TUBELESS_GUARDRAIL_WIDTHS_MM) {
+    if (widthMm >= effectiveWidthMm) {
+      break
+    }
+    const candidate =
+      ((1 - tubelessDiscount(widthMm)) * volumeWidth) / widthVolumeEquivalentMm(widthMm)
+    coefficient = Math.min(coefficient, candidate)
+  }
+
+  return coefficient
 }
 
 /**

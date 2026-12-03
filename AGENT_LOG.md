@@ -64,4 +64,9 @@
 - Summary: `impactFactor` (1.35/1.30/1.28 только для `bmx_race`/`bmx_park`/`dirt`, остальные 1.0), ширинозависимые `cobbles` (0.84→0.98) и `roots` (0.76→0.86) через `smoothstep`, плавный `referenceRimWidthMm` на 55–70 мм, кейсы `bmx_race_80` + `cargo_loaded_140` (14/14, MAE 0.043 bar); feedback больше не «молчит» без `ADMIN_CHAT_ID` и принимает только положительный числовой user id.
 - Build: ok (`npm.cmd test` 112/112, lint 0/0 на 35 файлах, `tsc -b` + `vite build` 39 модулей)
 
+## 2026-12-03 — v2.1 Step 17: Width Monotonicity Guardrail, Media Admin Replies & UI/Doc Polish
+- Files: изменены `src/core/calculator.ts`, `server/feedback.ts`, `src/components/CalculatorForm.tsx`, `src/core/__tests__/{v21Physics,feedback,calculator}.test.ts`, `AGENT_LOG.md`.
+- Summary: верхний спад tubeless-колокола растянут на 48–66 мм и добавлен гвард-минимум `(1 − discount)/G` (плато объёма 57–63 мм давало рост давления), ответ разработчика = заголовок `FEEDBACK_REPLY_PREFIX` + `copyMessage` (скриншоты без подписи), подсказка МТБ без «+5 %», JSDoc про экстраполяцию `bmx_park`/`dirt` от `bmx_race_80` и калибровку `cobbles` по SRAM.
+- Build: ok (`npm.cmd test` 116/116, lint 0/0 на 35 файлах, `tsc -b` + `vite build` 39 модулей; бенчмарк 14/14, MAE 0.043 bar)
+
 

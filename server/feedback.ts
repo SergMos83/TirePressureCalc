@@ -328,6 +328,11 @@ function buildHeaderText(user: TelegramUser): string {
 /**
  * One-tap answer: the developer replies to a forwarded header, the `[UID:<id>]`
  * inside it tells where the answer goes.
+ *
+ * Any content is an answer — a text reply, a screenshot without a caption, a
+ * document or a voice note. `FEEDBACK_REPLY_PREFIX` is sent as a separate header
+ * and the admin message itself is then `copyMessage`d from the developer's chat,
+ * so media keeps its quality and the rider sees who is talking.
  */
 async function replyToReportedUser(
   message: TelegramMessage,
@@ -339,15 +344,22 @@ async function replyToReportedUser(
   }
 
   const targetUserId = extractUserId(message.replyTo.text)
-  const replyText = message.text.trim()
-  if (targetUserId === null || replyText === '') {
+  if (targetUserId === null || !message.hasContent) {
     return false
   }
 
-  const delivered = await callApi('sendMessage', {
+  const headerSent = await callApi('sendMessage', {
     chat_id: targetUserId,
-    text: `${FEEDBACK_REPLY_PREFIX}${replyText}`,
+    text: FEEDBACK_REPLY_PREFIX.trimEnd(),
   })
+  const delivered =
+    headerSent &&
+    (await callApi('copyMessage', {
+      chat_id: targetUserId,
+      from_chat_id: message.chat.id,
+      message_id: message.messageId,
+    }))
+
   await callApi('sendMessage', {
     chat_id: adminChatId,
     text: delivered ? FEEDBACK_REPLY_CONFIRM_TEXT : FEEDBACK_REPLY_FAILED_TEXT,

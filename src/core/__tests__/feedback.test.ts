@@ -351,7 +351,7 @@ describe('feedback flow — forwarding to the developer', () => {
     assert.deepEqual(calls, [])
   })
 
-  test('a reply to a forwarded header is delivered to the user with the dev prefix', async () => {
+  test('a text reply is delivered behind a separate developer header', async () => {
     const { callApi, calls } = recordingApi()
 
     const outcome = await handleFeedbackUpdate(
@@ -372,15 +372,75 @@ describe('feedback flow — forwarding to the developer', () => {
     )
 
     assert.equal(outcome, 'feedback_reply')
-    assert.deepEqual(methodNames(calls), ['sendMessage', 'sendMessage'])
+    assert.deepEqual(methodNames(calls), ['sendMessage', 'copyMessage', 'sendMessage'])
 
     assert.equal(calls[0].payload.chat_id, USER_ID)
-    assert.equal(
-      calls[0].payload.text,
-      `${FEEDBACK_REPLY_PREFIX}Спасибо, поправим в следующем релизе!`,
+    assert.equal(calls[0].payload.text, FEEDBACK_REPLY_PREFIX.trimEnd())
+
+    assert.equal(calls[1].payload.chat_id, USER_ID)
+    assert.equal(calls[1].payload.from_chat_id, Number(ADMIN_CHAT_ID))
+    assert.equal(calls[1].payload.message_id, 10)
+
+    assert.equal(calls[2].payload.chat_id, ADMIN_CHAT_ID)
+    assert.equal(calls[2].payload.text, FEEDBACK_REPLY_CONFIRM_TEXT)
+  })
+
+  test('a screenshot without a caption is copied back as the answer', async () => {
+    const { callApi, calls } = recordingApi()
+
+    const outcome = await handleFeedbackUpdate(
+      messageUpdate(
+        '',
+        {
+          photo: [{ file_id: 'photo-9', width: 1080, height: 1920 }],
+          reply_to_message: {
+            message_id: 12,
+            date: 0,
+            chat: { id: Number(ADMIN_CHAT_ID), type: 'private' },
+            text: '📩 Новое обращение [UID:424242] от Сергей М (@sergm):',
+          },
+        },
+        botUser(Number(ADMIN_CHAT_ID)),
+      ),
+      ENV,
+      callApi,
     )
-    assert.equal(calls[1].payload.chat_id, ADMIN_CHAT_ID)
-    assert.equal(calls[1].payload.text, FEEDBACK_REPLY_CONFIRM_TEXT)
+
+    assert.equal(outcome, 'feedback_reply')
+    assert.deepEqual(methodNames(calls), ['sendMessage', 'copyMessage', 'sendMessage'])
+
+    // The header alone is the user-facing line; the screenshot itself is copied
+    // over, so a media answer reaches the rider exactly like a text one.
+    assert.equal(calls[0].payload.chat_id, USER_ID)
+    assert.equal(calls[0].payload.text, FEEDBACK_REPLY_PREFIX.trimEnd())
+    assert.equal(calls[1].payload.chat_id, USER_ID)
+    assert.equal(calls[1].payload.from_chat_id, Number(ADMIN_CHAT_ID))
+    assert.equal(calls[1].payload.message_id, 10)
+    assert.equal(calls[2].payload.text, FEEDBACK_REPLY_CONFIRM_TEXT)
+  })
+
+  test('a contentless reply is not an answer and produces no Bot API call', async () => {
+    const { callApi, calls } = recordingApi()
+
+    const outcome = await handleFeedbackUpdate(
+      messageUpdate(
+        '   ',
+        {
+          reply_to_message: {
+            message_id: 12,
+            date: 0,
+            chat: { id: Number(ADMIN_CHAT_ID), type: 'private' },
+            text: '📩 Новое обращение [UID:424242] от Сергей М (@sergm):',
+          },
+        },
+        botUser(Number(ADMIN_CHAT_ID)),
+      ),
+      ENV,
+      callApi,
+    )
+
+    assert.equal(outcome, 'ignored')
+    assert.deepEqual(calls, [])
   })
 
   test('a reply without a [UID:] header is not a developer answer', async () => {

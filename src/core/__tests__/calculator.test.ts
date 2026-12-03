@@ -329,9 +329,13 @@ describe('Golden Master: multi-range pressure calibration', () => {
         `the MTB ladder must not rise: ${ladder[index - 1].front.bar} → ${ladder[index].front.bar}`,
       )
     }
+    // A 0.1 bar output step is ~8 % of the ~1.3 bar these wide casings run at,
+    // which can tie two neighbours of the ladder; the finer psi resolution of the
+    // same targets keeps the ordering meaningful instead of weakening it to `>=`.
     assert.ok(
-      ladder[0].front.bar > ladder[ladder.length - 1].front.bar,
-      'XC sits at the top of the MTB ladder and DH at the bottom',
+      ladder[0].front.psi > ladder[ladder.length - 1].front.psi,
+      `XC sits at the top of the MTB ladder and DH at the bottom: ` +
+        `${ladder.map((result) => result.front.psi).join(' → ')} psi`,
     )
   })
 
@@ -1298,8 +1302,10 @@ describe('Golden Master: multi-range pressure calibration', () => {
     expectBetween(dry.rear.bar, 2.3, 2.5, 'dry rear')
 
     // Step 12: wet tarmac is a realistic −3 % adjustment, not the old −5 %.
-    assert.ok(dry.front.bar > wet.front.bar, 'wet tarmac runs softer than dry tarmac')
-    assert.ok(dry.rear.bar > wet.rear.bar, 'and the rear separates the two surfaces')
+    // At ~2 bar that is below the 0.1 bar output step, so the finer psi
+    // resolution of the very same targets carries the comparison.
+    assert.ok(dry.front.psi > wet.front.psi, 'wet tarmac runs softer than dry tarmac')
+    assert.ok(dry.rear.psi > wet.rear.psi, 'and the rear separates the two surfaces')
     const wetRatio = wet.front.bar / dry.front.bar
     assert.ok(
       wetRatio >= 0.9 && wetRatio <= 1,
