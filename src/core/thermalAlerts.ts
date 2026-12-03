@@ -3,6 +3,7 @@ import {
   effectiveMaximumPressureBar,
   pressureAfterTemperatureChange,
 } from '@/core/calculator'
+import { DEFAULT_LOCALE, getTranslations, type Locale } from '@/core/i18n'
 import { resolveProSettings } from '@/core/inputState'
 import type { CalculationInput, PressureResult, PressureUnit } from '@/types/calculator'
 
@@ -38,7 +39,9 @@ export function buildThermalAlerts(
   input: CalculationInput,
   result: PressureResult,
   unit: PressureUnit,
+  locale: Locale = DEFAULT_LOCALE,
 ): ThermalAlert[] {
+  const t = getTranslations(locale)
   const settings = resolveProSettings(input)
   if (!settings.isProMode) {
     return []
@@ -62,9 +65,11 @@ export function buildThermalAlerts(
     alerts.push({
       id: 'cold-drop',
       tone: 'cold',
-      text:
-        `Накачка в тепле (${formatC(warmC)}) → на морозе (${formatC(rideC)}) давление упадёт до ` +
-        `${formatPair(frontCold, rearCold, unit)}`,
+      text: t.thermalCold(
+        formatC(warmC),
+        formatC(rideC),
+        formatPair(frontCold, rearCold, unit),
+      ),
     })
 
     const frontCapped =
@@ -76,9 +81,7 @@ export function buildThermalAlerts(
       alerts.push({
         id: 'cold-capped',
         tone: 'caution',
-        text:
-          `Накачка в помещении упирается в лимит обода ${formatPressure(limitBar, unit)} — ` +
-          'на улице давление будет ниже целевого',
+        text: t.thermalColdCapped(formatPressure(limitBar, unit)),
       })
     }
 
@@ -88,10 +91,11 @@ export function buildThermalAlerts(
       alerts.push({
         id: 'warm-room',
         tone: 'danger',
-        text:
-          `При заносе с холода в тепло (${formatC(warmC)}) давление вырастет до ` +
-          `${formatPair(frontWarm, rearWarm, unit)} — выше лимита обода ` +
-          `${formatPressure(limitBar, unit)}, стравите воздух`,
+        text: t.thermalRoom(
+          formatC(warmC),
+          formatPair(frontWarm, rearWarm, unit),
+          formatPressure(limitBar, unit),
+        ),
       })
     }
     return alerts
@@ -104,11 +108,8 @@ export function buildThermalAlerts(
     id: 'warm-ride',
     tone: overLimit ? 'danger' : 'caution',
     text:
-      `Накачка в прохладе (${formatC(warmC)}) → на жаре (${formatC(rideC)}) давление вырастет до ` +
-      `${formatPair(frontHot, rearHot, unit)}` +
-      (overLimit
-        ? ` — выше лимита обода ${formatPressure(limitBar, unit)}, стравите воздух`
-        : ''),
+      t.thermalHot(formatC(warmC), formatC(rideC), formatPair(frontHot, rearHot, unit)) +
+      (overLimit ? t.thermalOverLimit(formatPressure(limitBar, unit)) : ''),
   })
   return alerts
 }

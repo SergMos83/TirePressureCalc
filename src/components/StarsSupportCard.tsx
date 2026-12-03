@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from 'react'
 import StarIcon from '@/components/StarIcon'
+import { getTranslations, type Locale } from '@/core/i18n'
 import {
   STARS_MAX_AMOUNT,
   STARS_MIN_AMOUNT,
@@ -34,40 +35,9 @@ interface FeedbackView {
   text: ReactNode
 }
 
-const FEEDBACK_VIEWS: Record<StarsFeedback, FeedbackView> = {
-  paid: {
-    tone: 'success',
-    text: (
-      <>
-        Спасибо за поддержку проекта! <StarIcon className={INLINE_STAR_CLASS} />
-      </>
-    ),
-  },
-  cancelled: { tone: 'neutral', text: 'Оплата отменена — звёзды не списаны.' },
-  pending: { tone: 'neutral', text: 'Платёж обрабатывается — окно оплаты ещё открыто.' },
-  failed: { tone: 'error', text: 'Оплата не прошла. Попробуйте ещё раз.' },
-  error: { tone: 'error', text: 'Сервис оплаты временно недоступен. Попробуйте позже.' },
-  not_configured: {
-    tone: 'neutral',
-    text: 'Оплата звёздами скоро заработает — спасибо за интерес!',
-  },
-  outside_telegram: {
-    tone: 'neutral',
-    text: 'Откройте мини-приложение в Telegram, чтобы отправить звёзды.',
-  },
-  unsupported_client: {
-    tone: 'neutral',
-    text: 'Обновите Telegram, чтобы поддержать проект звёздами.',
-  },
-  invalid_amount: {
-    tone: 'error',
-    text: (
-      <>
-        Введите целое число от {STARS_MIN_AMOUNT} до {STARS_MAX_AMOUNT}{' '}
-        <StarIcon className={INLINE_STAR_CLASS} />.
-      </>
-    ),
-  },
+interface StarsSupportCardProps {
+  /** Active UI language of every caption and outcome line. */
+  locale: Locale
 }
 
 const FEEDBACK_TONE_CLASS: Record<FeedbackView['tone'], string> = {
@@ -77,13 +47,14 @@ const FEEDBACK_TONE_CLASS: Record<FeedbackView['tone'], string> = {
 }
 
 const BUTTON_CLASS =
-  'flex-1 rounded border border-app-border bg-app-bg px-2 py-2 text-sm text-app-text active:opacity-80 disabled:opacity-60'
+  'flex-1 rounded border border-app-border bg-app-bg px-2 py-2 text-sm leading-tight text-app-text active:opacity-80 disabled:opacity-60'
 const SECONDARY_BUTTON_CLASS =
-  'rounded border border-app-border bg-app-bg px-2 py-1 text-xs text-app-text active:opacity-80 disabled:opacity-60'
+  'rounded border border-app-border bg-app-bg px-2 py-1 text-xs leading-tight text-app-text active:opacity-80 disabled:opacity-60'
 const CUSTOM_SUBMIT_CLASS =
-  'shrink-0 rounded border border-app-accent bg-app-accent px-3 text-sm text-app-accent-text active:opacity-80 disabled:opacity-60'
+  'shrink-0 rounded border border-app-accent bg-app-accent px-3 text-sm leading-tight text-app-accent-text active:opacity-80 disabled:opacity-60'
 
-export default function StarsSupportCard() {
+export default function StarsSupportCard({ locale }: StarsSupportCardProps) {
+  const t = getTranslations(locale)
   const [pendingAmount, setPendingAmount] = useState<number | null>(null)
   const [feedback, setFeedback] = useState<StarsFeedback | null>(null)
   const [isCustomOpen, setIsCustomOpen] = useState(false)
@@ -92,11 +63,38 @@ export default function StarsSupportCard() {
   const isBusy = pendingAmount !== null
   // Without a backend the tap cannot succeed, so say it calmly up front.
   const notConfigured = !isStarsConfigured()
+  const feedbackViews: Record<StarsFeedback, FeedbackView> = {
+    paid: {
+      tone: 'success',
+      text: (
+        <>
+          {t.starsPaid} <StarIcon className={INLINE_STAR_CLASS} />
+        </>
+      ),
+    },
+    cancelled: { tone: 'neutral', text: t.starsCancelled },
+    pending: { tone: 'neutral', text: t.starsPending },
+    failed: { tone: 'error', text: t.starsFailed },
+    error: { tone: 'error', text: t.starsError },
+    not_configured: { tone: 'neutral', text: t.starsNotConfigured },
+    outside_telegram: { tone: 'neutral', text: t.starsOutsideTelegram },
+    unsupported_client: { tone: 'neutral', text: t.starsUnsupportedClient },
+    invalid_amount: {
+      tone: 'error',
+      text: (
+        <>
+          {t.starsInvalid(STARS_MIN_AMOUNT, STARS_MAX_AMOUNT)}.{' '}
+          <StarIcon className={INLINE_STAR_CLASS} />
+        </>
+      ),
+    },
+  }
+
   const view: FeedbackView | null =
     feedback !== null
-      ? FEEDBACK_VIEWS[feedback]
+      ? feedbackViews[feedback]
       : notConfigured
-        ? FEEDBACK_VIEWS.not_configured
+        ? feedbackViews.not_configured
         : null
 
   const donate = (amountStars: number) => {
@@ -132,10 +130,8 @@ export default function StarsSupportCard() {
   return (
     <section className="flex flex-col gap-2 rounded border border-app-border bg-app-surface p-3">
       <div className="flex flex-col gap-1">
-        <p className="text-sm font-medium text-app-text">Поддержать развитие калькулятора</p>
-        <p className="text-xs text-app-muted">
-          Разово, без подписки — столько звёзд, сколько не жалко.
-        </p>
+        <p className="text-sm font-medium text-app-text">{t.starsTitle}</p>
+        <p className="text-xs text-app-muted">{t.starsSubtitle}</p>
       </div>
 
       <div className="flex gap-2">
@@ -166,18 +162,18 @@ export default function StarsSupportCard() {
         onClick={() => setIsCustomOpen((isOpen) => !isOpen)}
         type="button"
       >
-        {isCustomOpen ? 'Скрыть своё количество' : 'Своё количество'}
+        {isCustomOpen ? t.starsCustomClose : t.starsCustomOpen}
       </button>
 
       {isCustomOpen && (
         <div className="flex gap-2">
           <input
-            aria-label={`Своё количество звёзд, от ${STARS_MIN_AMOUNT} до ${STARS_MAX_AMOUNT}`}
+            aria-label={t.starsCustomAria(STARS_MIN_AMOUNT, STARS_MAX_AMOUNT)}
             className="min-w-0 flex-1 rounded border border-app-border bg-app-bg p-2 text-center text-sm text-app-text disabled:opacity-60"
             disabled={isBusy}
             inputMode="numeric"
             onChange={(event) => setCustomAmount(sanitizeStarAmount(event.target.value))}
-            placeholder="20, 32 или 700"
+            placeholder={t.starsCustomPlaceholder}
             type="text"
             value={customAmount}
           />
@@ -187,7 +183,7 @@ export default function StarsSupportCard() {
             onClick={submitCustomAmount}
             type="button"
           >
-            {isBusy ? '…' : 'Отправить'}
+            {isBusy ? '…' : t.starsSend}
           </button>
         </div>
       )}

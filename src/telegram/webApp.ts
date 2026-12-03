@@ -82,6 +82,30 @@ function mountInterface(): void {
   }
 }
 
+/**
+ * Language code of the Telegram user (`initDataUnsafe.user.language_code`).
+ *
+ * Read structurally, like the haptic bridge below: the SDK is initialized lazily
+ * and a desktop browser has no `window.Telegram` at all. `undefined` means
+ * "unknown" — outside Telegram, in an old client or with a malformed payload —
+ * and `resolveLocale()` of `@/core/i18n` then falls back to English.
+ */
+export function getTelegramUserLanguageCode(): string | undefined {
+  try {
+    const scope = globalThis as unknown as {
+      readonly Telegram?: {
+        readonly WebApp?: {
+          readonly initDataUnsafe?: { readonly user?: { readonly language_code?: unknown } }
+        }
+      }
+    }
+    const code: unknown = scope.Telegram?.WebApp?.initDataUnsafe?.user?.language_code
+    return typeof code === 'string' && code !== '' ? code : undefined
+  } catch {
+    return undefined
+  }
+}
+
 /** Structural view of `window.Telegram.WebApp.HapticFeedback`. */
 interface TelegramHapticFeedback {
   readonly impactOccurred?: (style: HapticImpactStyle) => unknown

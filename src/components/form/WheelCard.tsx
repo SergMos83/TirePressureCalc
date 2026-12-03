@@ -1,19 +1,23 @@
 import {
-  CASING_TYPE_OPTIONS,
   RIM_INNER_WIDTH_MAX_MM,
   RIM_INNER_WIDTH_MIN_MM,
   RIM_INNER_WIDTH_STEP_MM,
-  RIM_MATERIAL_OPTIONS,
-  TUBE_TYPE_OPTIONS,
+  getCasingTypeOptions,
+  getRimMaterialOptions,
+  getRimTypeOptions,
+  getTubeTypeOptions,
 } from '@/core/defaults'
-import { NumberField, PillField, SelectField, TireWidthField, type SelectOption } from './controls'
-import type { RimType, TireWidthUnit, WheelPosition, WheelSpec } from '@/types/calculator'
+import { getTranslations, type Locale } from '@/core/i18n'
+import { NumberField, PillField, SelectField, TireWidthField } from './controls'
+import type { TireWidthUnit, WheelPosition, WheelSpec } from '@/types/calculator'
 
 interface WheelCardProps {
   position: WheelPosition
   title: string
-  /** Badge in front of the title; defaults to `П` / `З` of the position. */
+  /** Badge in front of the title; defaults to the front / rear badge of the locale. */
   badgeLabel?: string
+  /** Active UI language — every caption and option label follows it. */
+  locale: Locale
   wheel: WheelSpec
   tireWidthUnit: TireWidthUnit
   onTireWidthUnitChange: (unit: TireWidthUnit) => void
@@ -22,23 +26,16 @@ interface WheelCardProps {
   onCopyFromFront?: () => void
 }
 
-/** Two-column rim profile buttons with plain-language captions. */
-const RIM_TYPE_PILL_OPTIONS: readonly SelectOption<RimType>[] = [
-  { value: 'hooked', label: 'С зацепом (Hooked)' },
-  { value: 'hookless', label: 'Без зацепа (Hookless)' },
-]
-
-/** ETRTO safety note: a hookless bead can only hold a limited pressure. */
-const HOOKLESS_HINT = 'Прямые стенки обода — строгий лимит давления до 5.0 BAR (72.5 PSI)'
-
 /**
- * One wheel of the Pro section. The rear card gets `Скопировать с переднего`,
- * so a symmetric setup stays one tap away while asymmetric tuning remains open.
+ * One wheel of the Pro section. The rear card gets the "copy from the front"
+ * action, so a symmetric setup stays one tap away while asymmetric tuning
+ * remains open.
  */
 export default function WheelCard({
   position,
   title,
   badgeLabel,
+  locale,
   wheel,
   tireWidthUnit,
   onTireWidthUnitChange,
@@ -46,6 +43,8 @@ export default function WheelCard({
   showUnitToggle = false,
   onCopyFromFront,
 }: WheelCardProps) {
+  const t = getTranslations(locale)
+
   return (
     <div className="flex flex-col gap-4 rounded-2xl border border-app-border bg-app-bg/60 p-3">
       <div className="flex items-center justify-between gap-2">
@@ -54,23 +53,24 @@ export default function WheelCard({
             aria-hidden="true"
             className="grid h-6 min-w-6 shrink-0 place-items-center rounded-md bg-app-accent px-1 text-xs font-bold text-app-accent-text"
           >
-            {badgeLabel ?? (position === 'front' ? 'П' : 'З')}
+            {badgeLabel ?? (position === 'front' ? t.frontBadge : t.rearBadge)}
           </span>
           {title}
         </h3>
         {onCopyFromFront !== undefined && (
           <button
-            className="min-h-9 shrink-0 rounded-lg border border-app-border bg-app-surface px-2.5 py-1.5 text-xs leading-snug whitespace-normal text-app-text active:opacity-70"
+            className="min-h-9 shrink-0 rounded-lg border border-app-border bg-app-surface px-2.5 py-1.5 text-xs leading-tight whitespace-normal text-app-text active:opacity-70"
             onClick={onCopyFromFront}
             type="button"
           >
-            Скопировать с переднего
+            {t.copyFromFront}
           </button>
         )}
       </div>
       <TireWidthField
         id={`${position}-tire-width`}
-        label="Ширина покрышки"
+        label={t.tireWidth}
+        locale={locale}
         onChange={(tireWidthMm) => onWheelChange({ tireWidthMm })}
         onUnitChange={onTireWidthUnitChange}
         showUnitToggle={showUnitToggle}
@@ -78,19 +78,20 @@ export default function WheelCard({
         unit={tireWidthUnit}
       />
       <PillField
-        label="Сетап"
+        label={t.tireSetupLabel}
         onChange={(tubeType) => onWheelChange({ tubeType })}
-        options={TUBE_TYPE_OPTIONS}
+        options={getTubeTypeOptions(locale)}
         value={wheel.tubeType}
       />
       <NumberField
         id={`${position}-rim-width`}
-        label="Внутр. ширина обода"
+        label={t.rimInnerWidthLabel}
+        locale={locale}
         max={RIM_INNER_WIDTH_MAX_MM}
         min={RIM_INNER_WIDTH_MIN_MM}
         onChange={(rimInnerWidthMm) => onWheelChange({ rimInnerWidthMm })}
         step={RIM_INNER_WIDTH_STEP_MM}
-        unit="мм"
+        unit={t.mmUnit}
         value={wheel.rimInnerWidthMm}
       />
       <div className="flex min-w-0 flex-col gap-1.5">
@@ -100,30 +101,30 @@ export default function WheelCard({
         */}
         <PillField
           columns={2}
-          label="Тип обода"
+          label={t.rimTypeLabel}
           onChange={(rimType) => onWheelChange({ rimType })}
-          options={RIM_TYPE_PILL_OPTIONS}
+          options={getRimTypeOptions(locale)}
           value={wheel.rimType}
         />
         {wheel.rimType === 'hookless' && (
           <p className="rounded-lg bg-app-caution/10 px-2.5 py-1.5 text-xs leading-relaxed text-app-text text-pretty">
-            {HOOKLESS_HINT}
+            {t.hooklessHint}
           </p>
         )}
       </div>
       <PillField
         columns={2}
-        label="Материал обода"
+        label={t.rimMaterialLabel}
         onChange={(rimMaterial) => onWheelChange({ rimMaterial })}
-        options={RIM_MATERIAL_OPTIONS}
+        options={getRimMaterialOptions(locale)}
         value={wheel.rimMaterial}
       />
 
       <SelectField
         id={`${position}-casing-type`}
-        label="Каркас (TPI)"
+        label={t.casingLabel}
         onChange={(casingType) => onWheelChange({ casingType })}
-        options={CASING_TYPE_OPTIONS}
+        options={getCasingTypeOptions(locale)}
         value={wheel.casingType}
       />
     </div>

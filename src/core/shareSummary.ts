@@ -1,30 +1,26 @@
 import { effectiveMaximumPressureBar } from '@/core/calculator'
 import {
   BIKE_TYPE_EMOJI,
-  BIKE_TYPE_LABELS,
-  LUGGAGE_DISTRIBUTION_OPTIONS,
-  MTB_SUSPENSION_LABELS,
-  RIM_MATERIAL_OPTIONS,
-  SURFACE_TYPE_OPTIONS,
-  TUBE_TYPE_OPTIONS,
   getDefaultLuggageDistribution,
   isMtbDiscipline,
   normalizeLuggageDistribution,
   resolveMtbSuspension,
 } from '@/core/defaults'
+import {
+  DEFAULT_LOCALE,
+  getTranslations,
+  type Locale,
+  type TranslationDict,
+} from '@/core/i18n'
 import { resolveProSettings } from '@/core/inputState'
 import { tireWidthToInches } from '@/core/tireWidth'
 import type {
   BikeType,
   CalculationInput,
-  LuggageDistribution,
   MtbSuspension,
   PressureResult,
   RidePriority,
-  RimMaterial,
-  SurfaceType,
   TireWidthUnit,
-  TubeType,
   WheelDiameter,
   WheelSpec,
 } from '@/types/calculator'
@@ -34,19 +30,19 @@ import type {
  *
  * Pure module (see `.clinerules` §3): no React, no DOM, no clipboard, no
  * Telegram SDK — it only turns `CalculationInput` + `PressureResult` into a
- * Russian string, so it is deterministic and unit-testable. The UI
+ * localized string, so it is deterministic and unit-testable. The UI
  * (`@/components/ResultDisplay`) copies the returned text through
  * `@/telegram/webApp`.
  */
 
 /**
- * Signature closing every shared calculation.
+ * Signature closing every shared calculation in the default (Russian) language.
  *
- * It is the exact, unstyled line `"Посчитано в @BikeTPCbot"` — no emoji, no
- * trailing punctuation and, deliberately, no `https://` / `t.me/` prefix: the
- * bare `@mention` stays clickable in Telegram without triggering a link-preview
- * card. So the digest always states where the numbers come from and the line is
- * easy to assert on.
+ * It is the exact, unstyled line — no emoji, no trailing punctuation and,
+ * deliberately, no `https://` / `t.me/` prefix: the bare `@mention` stays
+ * clickable in Telegram without triggering a link-preview card. So the digest
+ * always states where the numbers come from and the line is easy to assert on.
+ * Other languages use `TranslationDict.shareSignature`.
  */
 export const CALCULATION_SIGNATURE = 'Посчитано в @BikeTPCbot'
 
@@ -60,7 +56,8 @@ const PSI_PER_BAR = 14.5038
  * Colloquial wheel captions used in the tire line (`29" × 2.25"`).
  *
  * 700c / 650b keep their ISO names — a quote would read as an inch fraction —
- * while every numeric designation is quoted like riders write it.
+ * while every numeric designation is quoted like riders write it. These are
+ * unit symbols, not words, so they are language-independent.
  */
 const WHEEL_DIAMETER_CAPTIONS: Record<WheelDiameter, string> = {
   '700c': '700c',
@@ -74,23 +71,6 @@ const WHEEL_DIAMETER_CAPTIONS: Record<WheelDiameter, string> = {
   '16': '16"',
 }
 
-/** Russian labels come from the single source of truth in `@/core/defaults`. */
-const SURFACE_TYPE_LABELS: ReadonlyMap<SurfaceType, string> = new Map(
-  SURFACE_TYPE_OPTIONS.map((option) => [option.value, option.label]),
-)
-
-const TUBE_TYPE_LABELS: ReadonlyMap<TubeType, string> = new Map(
-  TUBE_TYPE_OPTIONS.map((option) => [option.value, option.label]),
-)
-
-const RIM_MATERIAL_LABELS: ReadonlyMap<RimMaterial, string> = new Map(
-  RIM_MATERIAL_OPTIONS.map((option) => [option.value, option.label]),
-)
-
-const LUGGAGE_DISTRIBUTION_LABELS_MAP: ReadonlyMap<LuggageDistribution, string> = new Map(
-  LUGGAGE_DISTRIBUTION_OPTIONS.map((option) => [option.value, option.label]),
-)
-
 /**
  * Builds the chat-ready setup summary.
  *
@@ -100,24 +80,33 @@ const LUGGAGE_DISTRIBUTION_LABELS_MAP: ReadonlyMap<LuggageDistribution, string> 
  * position, temperature compensation, the ride priority, carbon rims, ETRTO
  * hookless limit, per-width pressure ceiling) — one fact per line, so it
  * survives narrow Telegram bubbles.
- * The block always ends with `CALCULATION_SIGNATURE`.
+ * The block always ends with the signature of the locale.
  *
  * @param input The setup that produced `result` (same one shown in the form).
  * @param result Output of `calculateTirePressure`.
  * @param tireWidthUnit Unit of the tire width in the digest (`мм` by default).
+ * @param locale Language of every line (`ru` by default, so older callers and
+ *   the Russian unit tests keep their exact strings).
  */
 export function formatCalculationSummary(
   input: CalculationInput,
   result: PressureResult,
   tireWidthUnit: TireWidthUnit = 'mm',
+  locale: Locale = DEFAULT_LOCALE,
 ): string {
+  const t = getTranslations(locale)
   const bikeType = input.bike.bikeType
   const proSettings = resolveProSettings(input)
 
   const lines: string[] = [
-    `${emojiFor(bikeType)} Расчёт давления: ${bikeTypeLabel(bikeType)} (${labelOrValue(SURFACE_TYPE_LABELS, input.surface)})`,
-    buildWeightLine(input),
+    t.shareHeader(emojiFor(bikeType), bikeTypeLabel(t, bikeType), t.surfaces[input.surface]),
+    t.shareWeight(
+      formatNumber(input.riderWeightKg),
+      formatNumber(input.bike.bikeWeightKg),
+      input.gearWeightKg > 0 ? formatNumber(input.gearWeightKg) : null,
+    ),
     buildTireLine(
+      t,
       input.bike.frontWheel,
       input.bike.rearWheel,
       tireWidthUnit,
@@ -126,20 +115,26 @@ export function formatCalculationSummary(
     ),
   ]
 
-  const suspensionLine = buildMtbSuspensionLine(bikeType, input.mtbSuspension)
+  const suspensionLine = buildMtbSuspensionLine(t, bikeType, input.mtbSuspension)
   if (suspensionLine !== null) {
     lines.push(suspensionLine)
   }
 
-  lines.push(buildPressureLine(result))
+  lines.push(
+    t.sharePressure(
+      `${formatBar(result.front.bar)} bar (${formatPsi(result.front.bar)} psi)`,
+      `${formatBar(result.rear.bar)} bar (${formatPsi(result.rear.bar)} psi)`,
+    ),
+  )
 
-  const luggageLine = buildLuggageLine(input, proSettings.isProMode)
+  const luggageLine = buildLuggageLine(t, input, proSettings.isProMode)
   if (luggageLine !== null) {
     lines.push(luggageLine)
   }
 
   if (result.hasSignificantTempDiff === true) {
     const temperatureLine = buildTemperatureLine(
+      t,
       result,
       proSettings.inflationTempC,
       proSettings.ridingTempC,
@@ -149,26 +144,26 @@ export function formatCalculationSummary(
     }
   }
 
-  const priorityLine = buildRidePriorityLine(proSettings.ridePriority, result)
+  const priorityLine = buildRidePriorityLine(t, proSettings.ridePriority, result)
   if (priorityLine !== null) {
     lines.push(priorityLine)
   }
 
-  const rimMaterialLine = buildRimMaterialLine(input.bike.frontWheel, input.bike.rearWheel)
+  const rimMaterialLine = buildRimMaterialLine(t, input.bike.frontWheel, input.bike.rearWheel)
   if (rimMaterialLine !== null) {
     lines.push(rimMaterialLine)
   }
 
   if (result.frontHooklessLimited === true || result.rearHooklessLimited === true) {
-    lines.push('⚠️ Учтён лимит ETRTO Hookless (макс. 5.0 bar)')
+    lines.push(t.shareHookless)
   }
 
-  const widthCeilingLine = buildWidthCeilingLine(input, result)
+  const widthCeilingLine = buildWidthCeilingLine(t, input, result)
   if (widthCeilingLine !== null) {
     lines.push(widthCeilingLine)
   }
 
-  lines.push(CALCULATION_SIGNATURE)
+  lines.push(t.shareSignature)
 
   return lines.join('\n')
 }
@@ -181,7 +176,11 @@ export function formatCalculationSummary(
  * bike (BMX, cargo, folding) or its per-width capacity. The line reports the
  * tightest limit that applied and stays silent unless the clamp triggered.
  */
-function buildWidthCeilingLine(input: CalculationInput, result: PressureResult): string | null {
+function buildWidthCeilingLine(
+  t: TranslationDict,
+  input: CalculationInput,
+  result: PressureResult,
+): string | null {
   const ceilings: number[] = []
   if (result.frontMaxWidthCeilingApplied === true) {
     ceilings.push(effectiveMaximumPressureBar(input.bike.bikeType, input.bike.frontWheel))
@@ -193,7 +192,7 @@ function buildWidthCeilingLine(input: CalculationInput, result: PressureResult):
     return null
   }
 
-  return `⚠️ Предел для ширины покрышки: макс. ${formatBar(Math.min(...ceilings))} bar`
+  return t.shareWidthCeiling(formatBar(Math.min(...ceilings)))
 }
 
 /**
@@ -204,31 +203,37 @@ function buildWidthCeilingLine(input: CalculationInput, result: PressureResult):
  * Basic mode, which `resolveProSettings` pins to `'balance'`, never shows it).
  */
 function buildRidePriorityLine(
+  t: TranslationDict,
   ridePriority: RidePriority,
   result: PressureResult,
 ): string | null {
   if (ridePriority === 'comfort') {
-    return `🛋️ Приоритет: Комфорт (−7% давления, ~+${result.comfortWattDelta ?? 0} Вт)`
+    return t.shareComfort(result.comfortWattDelta ?? 0)
   }
   if (ridePriority === 'speed') {
-    return '⚡ Приоритет: Скорость (+7% давления)'
+    return t.shareSpeed
   }
   return null
 }
 
 /** Carbon rims are stiffer, so they run ~3.5 % less pressure than alloy ones. */
-function buildRimMaterialLine(frontWheel: WheelSpec, rearWheel: WheelSpec): string | null {
+function buildRimMaterialLine(
+  t: TranslationDict,
+  frontWheel: WheelSpec,
+  rearWheel: WheelSpec,
+): string | null {
   const frontIsCarbon = frontWheel.rimMaterial === 'carbon'
   const rearIsCarbon = rearWheel.rimMaterial === 'carbon'
   if (!frontIsCarbon && !rearIsCarbon) {
     return null
   }
 
-  const carbonLabel = labelOrValue(RIM_MATERIAL_LABELS, 'carbon')
-  const alloyLabel = labelOrValue(RIM_MATERIAL_LABELS, 'alloy')
-  const materialLabel = frontIsCarbon && rearIsCarbon ? carbonLabel : `${alloyLabel} / ${carbonLabel}`
+  const materialLabel =
+    frontIsCarbon && rearIsCarbon
+      ? t.rimMaterials.carbon
+      : `${t.rimMaterials.alloy} / ${t.rimMaterials.carbon}`
 
-  return `🪶 Обода: ${materialLabel} (−3.5% давления)`
+  return t.shareRims(materialLabel)
 }
 
 /**
@@ -239,6 +244,7 @@ function buildRimMaterialLine(frontWheel: WheelSpec, rearWheel: WheelSpec): stri
  * exactly what raises the rear pressure.
  */
 function buildMtbSuspensionLine(
+  t: TranslationDict,
   bikeType: BikeType,
   mtbSuspension: MtbSuspension | undefined,
 ): string | null {
@@ -251,10 +257,7 @@ function buildMtbSuspensionLine(
     return null
   }
 
-  const label = MTB_SUSPENSION_LABELS[suspension]
-  return suspension === 'hardtail'
-    ? `🔧 Рама: ${label} (+5% к заднему колесу)`
-    : `🔧 Рама: ${label}`
+  return t.shareFrame(t.mtbSuspension[suspension], suspension === 'hardtail')
 }
 
 /**
@@ -262,7 +265,11 @@ function buildMtbSuspensionLine(
  * actually carries luggage (the position changes the axle split, so it belongs
  * in the shared text next to the weights).
  */
-function buildLuggageLine(input: CalculationInput, isProMode: boolean): string | null {
+function buildLuggageLine(
+  t: TranslationDict,
+  input: CalculationInput,
+  isProMode: boolean,
+): string | null {
   if (!isProMode || !(input.gearWeightKg > 0)) {
     return null
   }
@@ -270,18 +277,7 @@ function buildLuggageLine(input: CalculationInput, isProMode: boolean): string |
   const distribution =
     normalizeLuggageDistribution(input.luggageDistribution) ??
     getDefaultLuggageDistribution(input.bike.bikeType)
-  return `🧳 Груз: ${labelOrValue(LUGGAGE_DISTRIBUTION_LABELS_MAP, distribution)}`
-}
-
-/** `⚖️ Вес: 75 кг + 9 кг вел (+ 4 кг груз)` — luggage only when it is used. */
-function buildWeightLine(input: CalculationInput): string {
-  let line = `⚖️ Вес: ${formatNumber(input.riderWeightKg)} кг + ${formatNumber(input.bike.bikeWeightKg)} кг вел`
-
-  if (input.gearWeightKg > 0) {
-    line += ` + ${formatNumber(input.gearWeightKg)} кг груз`
-  }
-
-  return line
+  return t.shareLuggage(t.luggage[distribution])
 }
 
 /**
@@ -289,12 +285,13 @@ function buildWeightLine(input: CalculationInput): string {
  * identical wheels), two when Pro mode set them up differently.
  */
 function buildTireLine(
+  t: TranslationDict,
   frontWheel: WheelSpec,
   rearWheel: WheelSpec,
   widthUnit: TireWidthUnit,
   showRimWidth: boolean,
 ): string {
-  const frontDetails = buildTireDetails(frontWheel, widthUnit, showRimWidth)
+  const frontDetails = buildTireDetails(t, frontWheel, widthUnit, showRimWidth)
   const isSameSetup =
     frontWheel.diameter === rearWheel.diameter &&
     frontWheel.tireWidthMm === rearWheel.tireWidthMm &&
@@ -302,47 +299,45 @@ function buildTireLine(
     frontWheel.rimInnerWidthMm === rearWheel.rimInnerWidthMm
 
   if (isSameSetup) {
-    return `🛞 Покрышки: ${frontDetails}`
+    return t.shareTires(frontDetails)
   }
 
-  const rearDetails = buildTireDetails(rearWheel, widthUnit, showRimWidth)
-  return `🛞 Перед: ${frontDetails} · Зад: ${rearDetails}`
+  const rearDetails = buildTireDetails(t, rearWheel, widthUnit, showRimWidth)
+  return t.shareTiresSplit(frontDetails, rearDetails)
 }
 
 /** `29" × 2.25" (Бескамерно, обод 30 мм)` — rim width only in rim-estimate mode. */
 function buildTireDetails(
+  t: TranslationDict,
   wheel: WheelSpec,
   widthUnit: TireWidthUnit,
   showRimWidth: boolean,
 ): string {
   const diameter = WHEEL_DIAMETER_CAPTIONS[wheel.diameter] ?? wheel.diameter
-  const size = `${diameter} × ${formatShareWidth(wheel.tireWidthMm, widthUnit)}`
-  const details: string[] = [labelOrValue(TUBE_TYPE_LABELS, wheel.tubeType)]
+  const size = `${diameter} × ${formatShareWidth(t, wheel.tireWidthMm, widthUnit)}`
+  const details: string[] = [t.tubeTypes[wheel.tubeType]]
 
   if (showRimWidth) {
-    details.push(`обод ${formatNumber(wheel.rimInnerWidthMm)} мм`)
+    details.push(t.shareRimWidth(formatNumber(wheel.rimInnerWidthMm)))
   }
 
   return `${size} (${details.join(', ')})`
 }
 
 /** Width in the active unit: integer-ish millimetres or 2-decimal inches. */
-function formatShareWidth(tireWidthMm: number, unit: TireWidthUnit): string {
+function formatShareWidth(
+  t: TranslationDict,
+  tireWidthMm: number,
+  unit: TireWidthUnit,
+): string {
   return unit === 'in'
     ? `${tireWidthToInches(tireWidthMm).toFixed(2)}"`
-    : `${formatNumber(tireWidthMm)} мм`
-}
-
-/** `🎯 Давление: Перед 4.7 bar (68 psi) · Зад 5.1 bar (74 psi)` */
-function buildPressureLine(result: PressureResult): string {
-  return (
-    `🎯 Давление: Перед ${formatBar(result.front.bar)} bar (${formatPsi(result.front.bar)} psi)` +
-    ` · Зад ${formatBar(result.rear.bar)} bar (${formatPsi(result.rear.bar)} psi)`
-  )
+    : `${formatNumber(tireWidthMm)} ${t.mmUnit}`
 }
 
 /** Charles's Law advice — the gauge pressure to set indoors for a cold ride. */
 function buildTemperatureLine(
+  t: TranslationDict,
   result: PressureResult,
   inflationTempC: number,
   ridingTempC: number,
@@ -351,10 +346,11 @@ function buildTemperatureLine(
     return null
   }
 
-  return (
-    `🌡 Накачка при ${formatSignedNumber(inflationTempC)}°C: ` +
-    `Перед ${formatBar(result.frontInflationBar)} bar · Зад ${formatBar(result.rearInflationBar)} bar ` +
-    `(для ${formatSignedNumber(ridingTempC)}°C)`
+  return t.shareTemperature(
+    formatSignedNumber(inflationTempC),
+    formatSignedNumber(ridingTempC),
+    formatBar(result.frontInflationBar),
+    formatBar(result.rearInflationBar),
   )
 }
 
@@ -363,16 +359,8 @@ function emojiFor(bikeType: BikeType): string {
 }
 
 /** Discipline label; an unknown runtime value (corrupt preset) stays raw. */
-function bikeTypeLabel(bikeType: BikeType): string {
-  return Object.hasOwn(BIKE_TYPE_LABELS, bikeType) ? BIKE_TYPE_LABELS[bikeType] : bikeType
-}
-
-/** Unknown runtime values (corrupt presets) fall back to the raw value. */
-function labelOrValue<TValue extends string>(
-  labels: ReadonlyMap<TValue, string>,
-  value: TValue,
-): string {
-  return labels.get(value) ?? value
+function bikeTypeLabel(t: TranslationDict, bikeType: BikeType): string {
+  return Object.hasOwn(t.bikeTypes, bikeType) ? t.bikeTypes[bikeType] : bikeType
 }
 
 /** Integers stay compact (`75`), fractions keep one decimal (`75.5`). */

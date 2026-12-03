@@ -1,3 +1,4 @@
+import { getTranslations, type Locale } from '@/core/i18n'
 import { formatMeasuredTireWidth, formatTireWidthLabel } from '@/core/tireWidth'
 import type { TireWidthUnit } from '@/types/calculator'
 
@@ -15,6 +16,8 @@ interface TireCrossSectionProps {
   widthUnit: TireWidthUnit
   /** `false`: caliper mode — the effective width equals the entered width. */
   estimateRimInflation: boolean
+  /** Active UI language of the captions and the aria labels. */
+  locale: Locale
 }
 
 const VIEW_WIDTH = 120
@@ -32,20 +35,20 @@ export default function TireCrossSection({
   rear,
   widthUnit,
   estimateRimInflation,
+  locale,
 }: TireCrossSectionProps) {
+  const t = getTranslations(locale)
   const largestMm = Math.max(front.nominalMm, front.effectiveMm, rear.nominalMm, rear.effectiveMm)
   const scale = 96 / largestMm
 
   return (
     <figure className="flex flex-col gap-2">
       <div className="grid grid-cols-2 gap-3">
-        <Section profile={front} scale={scale} widthUnit={widthUnit} />
-        <Section profile={rear} scale={scale} widthUnit={widthUnit} />
+        <Section locale={locale} profile={front} scale={scale} widthUnit={widthUnit} />
+        <Section locale={locale} profile={rear} scale={scale} widthUnit={widthUnit} />
       </div>
       <figcaption className="text-xs leading-relaxed text-app-muted text-pretty">
-        {estimateRimInflation
-          ? 'Пунктир — номинал покрышки, заливка — фактическая ширина на ободе'
-          : 'Используется фактический замер ширины — раздутие от обода не учитывается'}
+        {estimateRimInflation ? t.crossSectionEstimate : t.crossSectionMeasured}
       </figcaption>
     </figure>
   )
@@ -55,23 +58,26 @@ function Section({
   profile,
   scale,
   widthUnit,
+  locale,
 }: {
   profile: WheelProfile
   scale: number
   widthUnit: TireWidthUnit
+  locale: Locale
 }) {
+  const t = getTranslations(locale)
   const rimHalf = (Math.min(profile.rimInnerMm, profile.effectiveMm * 0.9) * scale) / 2
   const nominal = casingPath(profile.nominalMm * scale, rimHalf)
   const effective = casingPath(profile.effectiveMm * scale, rimHalf)
-  const nominalLabel = formatTireWidthLabel(profile.nominalMm, widthUnit)
-  const effectiveLabel = formatMeasuredTireWidth(profile.effectiveMm, widthUnit)
+  const nominalLabel = formatTireWidthLabel(profile.nominalMm, widthUnit, t.mmUnit)
+  const effectiveLabel = formatMeasuredTireWidth(profile.effectiveMm, widthUnit, t.mmUnit)
   // In caliper mode both widths are the same number, so one value is enough.
   const showsTwoWidths = Math.abs(profile.effectiveMm - profile.nominalMm) >= 0.05
 
   return (
     <div className="flex flex-col items-center gap-1 rounded-xl bg-app-bg p-2">
       <svg
-        aria-label={`${profile.title}: номинал ${nominalLabel}, на ободе ${effectiveLabel}`}
+        aria-label={t.crossSectionAria(profile.title, nominalLabel, effectiveLabel)}
         className="h-24 w-full text-app-accent"
         role="img"
         viewBox={`0 0 ${VIEW_WIDTH} 112`}

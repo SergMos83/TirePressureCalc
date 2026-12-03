@@ -1,9 +1,12 @@
+import { getTranslations, type Locale } from '@/core/i18n'
 import { QUICK_PRESETS, isQuickPresetActive, type QuickPreset } from '@/core/quickPresets'
 import { triggerHapticSelection } from '@/telegram/webApp'
 import type { CalculationInput } from '@/types/calculator'
 
 interface QuickPresetsBarProps {
   input: CalculationInput
+  /** Active UI language of the captions. */
+  locale: Locale
   onApply: (preset: QuickPreset) => void
 }
 
@@ -14,23 +17,19 @@ interface QuickPresetsBarProps {
  */
 const BAR_PRESET_IDS: readonly string[] = ['road-28', 'gravel-40', 'mtb-225']
 
-/** Short captions — a third of a phone screen leaves ~100 px for the label. */
-const BAR_PRESET_LABELS: Readonly<Record<string, string>> = {
-  'road-28': 'Шоссе 28',
-  'gravel-40': 'Грэвел 40',
-  'mtb-225': 'МТБ 2.25"',
-}
-
 interface BarPreset {
   readonly preset: QuickPreset
   readonly label: string
 }
 
-const BAR_PRESETS: readonly BarPreset[] = BAR_PRESET_IDS.flatMap<BarPreset>((id) => {
-  const preset = QUICK_PRESETS.find((candidate) => candidate.id === id)
-  const label = BAR_PRESET_LABELS[id]
-  return preset === undefined || label === undefined ? [] : [{ preset, label }]
-})
+/** Short captions from the dictionary — a third of a phone screen is narrow. */
+function buildBarPresets(labelFor: (id: string) => string | undefined): readonly BarPreset[] {
+  return BAR_PRESET_IDS.flatMap<BarPreset>((id) => {
+    const preset = QUICK_PRESETS.find((candidate) => candidate.id === id)
+    const label = labelFor(id)
+    return preset === undefined || label === undefined ? [] : [{ preset, label }]
+  })
+}
 
 const ACTIVE_BUTTON_CLASS =
   'min-h-10 rounded-xl border border-app-accent bg-app-accent px-2 text-sm leading-tight font-semibold break-words text-app-accent-text'
@@ -38,10 +37,17 @@ const IDLE_BUTTON_CLASS =
   'min-h-10 rounded-xl border border-app-border bg-app-surface px-2 text-sm leading-tight break-words text-app-text active:opacity-70'
 
 /** Three equal one-tap setups right under the header. */
-export default function QuickPresetsBar({ input, onApply }: QuickPresetsBarProps) {
+export default function QuickPresetsBar({ input, locale, onApply }: QuickPresetsBarProps) {
+  const t = getTranslations(locale)
+  const presetLabels: Readonly<Record<string, string>> = {
+    'road-28': t.presetRoad,
+    'gravel-40': t.presetGravel,
+    'mtb-225': t.presetMtb,
+  }
+
   return (
-    <nav aria-label="Быстрые пресеты" className="grid grid-cols-3 gap-2">
-      {BAR_PRESETS.map(({ preset, label }) => {
+    <nav aria-label={t.quickPresetsAriaLabel} className="grid grid-cols-3 gap-2">
+      {buildBarPresets((id) => presetLabels[id]).map(({ preset, label }) => {
         const isActive = isQuickPresetActive(input, preset)
         return (
           <button

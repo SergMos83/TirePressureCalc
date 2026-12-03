@@ -58,10 +58,15 @@ export function formatTireWidth(tireWidthMm: number, unit: TireWidthUnit): strin
 /**
  * Nominal width with its unit, as shown on the result card: `40 мм` / `1.57"`.
  * Millimetre widths stay integral — the stored nominal width is integer mm.
+ * `mmLabel` is the localized millimetre caption (`мм`, `mm`, `毫米`, …).
  */
-export function formatTireWidthLabel(tireWidthMm: number, unit: TireWidthUnit): string {
+export function formatTireWidthLabel(
+  tireWidthMm: number,
+  unit: TireWidthUnit,
+  mmLabel = 'мм',
+): string {
   return unit === 'mm'
-    ? `${Math.round(sanitize(tireWidthMm))} мм`
+    ? `${Math.round(sanitize(tireWidthMm))} ${mmLabel}`
     : `${tireWidthToInches(tireWidthMm).toFixed(2)}"`
 }
 
@@ -70,9 +75,13 @@ export function formatTireWidthLabel(tireWidthMm: number, unit: TireWidthUnit): 
  * `42.5 мм` / `1.67"`. The sub-millimetre part matters here — the rim widens the
  * casing by a few tenths of a millimetre.
  */
-export function formatMeasuredTireWidth(tireWidthMm: number, unit: TireWidthUnit): string {
+export function formatMeasuredTireWidth(
+  tireWidthMm: number,
+  unit: TireWidthUnit,
+  mmLabel = 'мм',
+): string {
   return unit === 'mm'
-    ? `${sanitize(tireWidthMm).toFixed(1)} мм`
+    ? `${sanitize(tireWidthMm).toFixed(1)} ${mmLabel}`
     : `${tireWidthToInches(tireWidthMm).toFixed(2)}"`
 }
 

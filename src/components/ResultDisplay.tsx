@@ -5,6 +5,7 @@ import AxleSplitGauge from '@/components/result/AxleSplitGauge'
 import StatusBadge from '@/components/result/StatusBadge'
 import TireCrossSection from '@/components/result/TireCrossSection'
 import { calculateAxleLoadSplit, effectiveMaximumPressureBar } from '@/core/calculator'
+import { getTranslations, type Locale, type TranslationDict } from '@/core/i18n'
 import { resolveProSettings } from '@/core/inputState'
 import { formatCalculationSummary } from '@/core/shareSummary'
 import { buildThermalAlerts } from '@/core/thermalAlerts'
@@ -19,9 +20,10 @@ import type { CalculationInput, PressureResult, PressureUnit, TireWidthUnit } fr
  * Result panel: the hero gauge card (front / rear pressure, BAR ⇄ PSI toggle,
  * axle load split, tire cross-sections), the safety badges (thermal alerts,
  * ETRTO hookless limit, per-width ceiling, temperature advice, comfort note),
- * the "Скопировать для чата" share button and the Stars support block.
+ * the "copy for chat" share button and the Stars support block.
  *
- * Presentational only — every number and flag comes from `@/core/*`.
+ * Presentational only — every number and flag comes from `@/core/*`, every
+ * caption from the dictionary of the active locale.
  */
 
 interface ResultDisplayProps {
@@ -31,6 +33,8 @@ interface ResultDisplayProps {
   tireWidthUnit: TireWidthUnit
   /** Form input — used only to explain the numbers (goal, temperatures). */
   input: CalculationInput
+  /** Active UI language of every caption and of the share digest. */
+  locale: Locale
   onToggleUnit: () => void
   /** The hero card itself, so the screen can watch it (sticky mini-bar). */
   cardRef?: Ref<HTMLDivElement>
@@ -48,12 +52,6 @@ interface CopyFeedback {
 
 const COPY_FEEDBACK_MS = 2000
 
-const COPY_BUTTON_LABELS: Record<CopyState, string> = {
-  idle: 'Скопировать для чата',
-  copied: 'Скопировано ✓',
-  failed: 'Не удалось скопировать',
-}
-
 const COPY_BUTTON_TONE_CLASS: Record<CopyState, string> = {
   idle: 'border-app-border text-app-text',
   copied: 'border-app-accent text-app-accent',
@@ -65,11 +63,13 @@ export default function ResultDisplay({
   unit,
   tireWidthUnit,
   input,
+  locale,
   onToggleUnit,
   cardRef,
 }: ResultDisplayProps) {
+  const t = getTranslations(locale)
   // Hooks run before the "no result" early return; the feedback remembers its
-  // result, so a fresh calculation never inherits the "Скопировано" label.
+  // result, so a fresh calculation never inherits the "copied" label.
   const [copyFeedback, setCopyFeedback] = useState<CopyFeedback | null>(null)
   const copyResetTimer = useRef<number | null>(null)
 
@@ -90,11 +90,16 @@ export default function ResultDisplay({
   const hooklessLimited = result.frontHooklessLimited === true || result.rearHooklessLimited === true
   const widthCeilingLimited = result.maxWidthCeilingApplied === true
   const showComfortNote = proSettings.isProMode && proSettings.ridePriority === 'comfort'
-  const summary = formatCalculationSummary(input, result, tireWidthUnit)
+  const summary = formatCalculationSummary(input, result, tireWidthUnit, locale)
   const axleSplit = calculateAxleLoadSplit(input)
-  const thermalAlerts = buildThermalAlerts(input, result, unit)
+  const thermalAlerts = buildThermalAlerts(input, result, unit, locale)
   const copyState: CopyState =
     copyFeedback !== null && copyFeedback.result === result ? copyFeedback.status : 'idle'
+  const copyLabels: Record<CopyState, string> = {
+    idle: t.copyIdle,
+    copied: t.copyCopied,
+    failed: t.copyFailed,
+  }
 
   const handleCopy = () => {
     // The tap itself gets a light impact; the outcome is confirmed below.
@@ -123,10 +128,10 @@ export default function ResultDisplay({
       >
         <div className="flex items-center justify-between gap-2">
           <h2 className="text-xs font-semibold tracking-wider text-app-muted uppercase" id="result-title">
-            Рекомендуемое давление
+            {t.recommendedPressure}
           </h2>
           <div
-            aria-label="Единица давления"
+            aria-label={t.pressureUnitAriaLabel}
             className="flex gap-0.5 rounded-full border border-app-border bg-app-bg p-0.5"
             role="group"
           >
@@ -135,8 +140,8 @@ export default function ResultDisplay({
                 aria-pressed={option === unit}
                 className={
                   option === unit
-                    ? 'min-h-8 rounded-full bg-app-accent px-3 text-xs font-bold text-app-accent-text'
-                    : 'min-h-8 rounded-full px-3 text-xs font-medium text-app-muted active:opacity-70'
+                    ? 'min-h-8 rounded-full bg-app-accent px-3 text-xs leading-tight font-bold text-app-accent-text'
+                    : 'min-h-8 rounded-full px-3 text-xs leading-tight font-medium text-app-muted active:opacity-70'
                 }
                 key={option}
                 onClick={option === unit ? undefined : onToggleUnit}
@@ -149,24 +154,35 @@ export default function ResultDisplay({
         </div>
 
         <div aria-live="polite" className="grid grid-cols-2 gap-3">
-          <PressureReadout bar={result.front.bar} psi={result.front.psi} title="Перед" unit={unit} />
-          <PressureReadout bar={result.rear.bar} psi={result.rear.psi} title="Зад" unit={unit} />
+          <PressureReadout
+            bar={result.front.bar}
+            psi={result.front.psi}
+            title={t.frontLabel}
+            unit={unit}
+          />
+          <PressureReadout
+            bar={result.rear.bar}
+            psi={result.rear.psi}
+            title={t.rearLabel}
+            unit={unit}
+          />
         </div>
 
         <div className="h-px bg-app-border" />
-        <AxleSplitGauge split={axleSplit} />
+        <AxleSplitGauge locale={locale} split={axleSplit} />
 
         {result.effectiveFrontWidthMm !== undefined && result.effectiveRearWidthMm !== undefined && (
           <TireCrossSection
             estimateRimInflation={proSettings.estimateRimInflation}
             front={{
-              title: 'Перед',
+              title: t.frontLabel,
               nominalMm: frontWheel.tireWidthMm,
               effectiveMm: result.effectiveFrontWidthMm,
               rimInnerMm: frontWheel.rimInnerWidthMm,
             }}
+            locale={locale}
             rear={{
-              title: 'Зад',
+              title: t.rearLabel,
               nominalMm: rearWheel.tireWidthMm,
               effectiveMm: result.effectiveRearWidthMm,
               rimInnerMm: rearWheel.rimInnerWidthMm,
@@ -182,34 +198,39 @@ export default function ResultDisplay({
         </StatusBadge>
       ))}
       {hooklessLimited && (
-        <StatusBadge title="Сработало ограничение безопасности ETRTO" tone="caution">
-          Для ободов Hookless максимальное давление ограничено 5.0 bar (72.5 psi).
+        <StatusBadge title={t.hooklessBadgeTitle} tone="caution">
+          {t.hooklessBadgeText}
         </StatusBadge>
       )}
       {widthCeilingLimited && (
-        <StatusBadge title="Сработал предел давления для этой ширины покрышки" tone="caution">
-          {buildWidthCeilingHint(result, input)}
+        <StatusBadge title={t.widthCeilingBadgeTitle} tone="caution">
+          {buildWidthCeilingHint(t, result, input)}
         </StatusBadge>
       )}
       {result.hasSignificantTempDiff === true && (
-        <StatusBadge title="Поправка на температуру" tone="info">
-          {buildTemperatureHint(result, unit, proSettings.inflationTempC, proSettings.ridingTempC)}
+        <StatusBadge title={t.temperatureBadgeTitle} tone="info">
+          {buildTemperatureHint(
+            t,
+            result,
+            unit,
+            proSettings.inflationTempC,
+            proSettings.ridingTempC,
+          )}
         </StatusBadge>
       )}
       {showComfortNote && (
         <p className="text-xs leading-relaxed text-app-muted text-pretty">
-          Режим комфорта: давление снижено на 7 % для лучшего зацепа и гашения вибраций
-          (ориентировочно +{result.comfortWattDelta ?? 0} Вт к сопротивлению качению).
+          {t.comfortNote(result.comfortWattDelta ?? 0)}
         </p>
       )}
       <button
-        className={`min-h-11 w-full rounded-xl border bg-app-surface px-3 text-sm font-medium break-words active:opacity-80 ${COPY_BUTTON_TONE_CLASS[copyState]}`}
+        className={`min-h-11 w-full rounded-xl border bg-app-surface px-3 text-sm leading-tight font-medium break-words active:opacity-80 ${COPY_BUTTON_TONE_CLASS[copyState]}`}
         onClick={handleCopy}
         type="button"
       >
-        <span aria-live="polite">{COPY_BUTTON_LABELS[copyState]}</span>
+        <span aria-live="polite">{copyLabels[copyState]}</span>
       </button>
-      <StarsSupportCard />
+      <StarsSupportCard locale={locale} />
     </section>
   )
 }
@@ -242,6 +263,7 @@ function PressureReadout({ title, bar, psi, unit }: PressureReadoutProps) {
 
 /** Indoor gauge pressure that ends up on the riding target outside. */
 function buildTemperatureHint(
+  t: TranslationDict,
   result: PressureResult,
   unit: PressureUnit,
   inflationTempC: number,
@@ -249,17 +271,22 @@ function buildTemperatureHint(
 ): string {
   const front = formatInflation(result.frontInflationBar, result.frontInflationPsi, unit)
   const rear = formatInflation(result.rearInflationBar, result.rearInflationPsi, unit)
-  const pressureText = front === null || rear === null ? '' : `: перед ${front} · зад ${rear}`
-  const verb = ridingTempC <= inflationTempC ? 'опустится' : 'поднимется'
+  const pressures = front === null || rear === null ? '' : t.temperaturePressures(front, rear)
 
-  return (
-    `Накачать в помещении (${formatTemperatureC(inflationTempC)} °C)${pressureText} ` +
-    `(на улице при ${formatTemperatureC(ridingTempC)} °C давление ${verb} до целевого).`
+  return t.temperatureHint(
+    formatTemperatureC(inflationTempC),
+    formatTemperatureC(ridingTempC),
+    pressures,
+    ridingTempC > inflationTempC,
   )
 }
 
 /** The tightest capacity of the clamped wheels is the number the rider has to respect. */
-function buildWidthCeilingHint(result: PressureResult, input: CalculationInput): string {
+function buildWidthCeilingHint(
+  t: TranslationDict,
+  result: PressureResult,
+  input: CalculationInput,
+): string {
   const ceilings: number[] = []
   if (result.frontMaxWidthCeilingApplied === true) {
     ceilings.push(effectiveMaximumPressureBar(input.bike.bikeType, input.bike.frontWheel))
@@ -269,13 +296,10 @@ function buildWidthCeilingHint(result: PressureResult, input: CalculationInput):
   }
 
   if (ceilings.length === 0) {
-    return 'Давление снижено до безопасного предела для этой ширины покрышки.'
+    return t.widthCeilingNoLimit
   }
 
-  return (
-    `Для этой ширины покрышки максимум ${Math.min(...ceilings).toFixed(1)} bar` +
-    ' — давление снижено до безопасного предела.'
-  )
+  return t.widthCeilingMax(Math.min(...ceilings).toFixed(1))
 }
 
 function formatInflation(

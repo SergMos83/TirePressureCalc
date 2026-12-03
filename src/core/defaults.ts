@@ -1,3 +1,9 @@
+import {
+  DEFAULT_LOCALE,
+  getTranslations,
+  type BikeTypeGroupId,
+  type Locale,
+} from '@/core/i18n'
 import type {
   BikeType,
   CalculatorMode,
@@ -24,6 +30,11 @@ import type {
  * also the single source of truth for the Pro-mode dictionaries (rim profile,
  * casing weave density, ride priority) and for the per-bike wheel presets that
  * keep older Stage-1 callers valid.
+ *
+ * Option labels now come from the translation dictionaries of `@/core/i18n`:
+ * every `get*Options(locale)` builder returns captions of that language, while
+ * the exported `*_OPTIONS` constants keep the default (Russian) labels for the
+ * validation sets and the older callers.
  */
 
 /** Select option for a bike type. */
@@ -32,57 +43,19 @@ export interface BikeTypeOption {
   label: string
 }
 
-/**
- * All 17 disciplines in display order.
- *
- * The order matches `BIKE_TYPE_GROUPS`, so the flat list (Basic mode, storage
- * validation, share summary labels) and the grouped Pro selector stay in sync.
- */
-export const BIKE_TYPE_OPTIONS: BikeTypeOption[] = [
-  { value: 'road', label: 'Шоссе' },
-  { value: 'tt', label: 'Разделка (TT)' },
-  { value: 'track', label: 'Трек' },
-  { value: 'gravel', label: 'Грэвел' },
-  { value: 'cyclocross', label: 'Циклокросс' },
-  { value: 'mtb_xc', label: 'МТБ Кросс-кантри' },
-  { value: 'mtb_trail', label: 'МТБ (Трейл)' },
-  { value: 'mtb_enduro', label: 'МТБ Эндуро' },
-  { value: 'mtb_dh', label: 'МТБ Даунхилл' },
-  { value: 'bmx_race', label: 'BMX Гонки' },
-  { value: 'bmx_park', label: 'BMX Парк / Стрит' },
-  { value: 'dirt', label: 'Дёрт / Слоупстайл' },
-  { value: 'fat', label: 'Фэтбайк' },
-  { value: 'folding', label: 'Складной' },
-  { value: 'city', label: 'Городской / Минивело / Складной' },
-  { value: 'touring', label: 'Туринг' },
-  { value: 'cargo', label: 'Каргобайк' },
-]
-
-/**
- * Russian label of every discipline, keyed by `BikeType`.
- *
- * Derived from `BIKE_TYPE_OPTIONS`, so a label is written exactly once.
- */
-export const BIKE_TYPE_LABELS: Record<BikeType, string> = buildLabelMap(BIKE_TYPE_OPTIONS)
-
-/** Definition of one Pro-mode discipline category. */
-export interface BikeTypeGroupDefinition {
+/** One localized `{ value, label }` option. */
+interface LabelOption<TValue extends string> {
+  readonly value: TValue
   readonly label: string
-  readonly values: readonly BikeType[]
 }
 
-/**
- * `<optgroup>` categories of the Pro-mode discipline selector.
- *
- * Values are validated against `BIKE_TYPE_OPTIONS` by `getBikeTypeGroups()`.
- */
-export const BIKE_TYPE_GROUPS: readonly BikeTypeGroupDefinition[] = [
-  { label: 'Шоссе и трек', values: ['road', 'tt', 'track'] },
-  { label: 'Грэвел и кросс', values: ['gravel', 'cyclocross'] },
-  { label: 'МТБ', values: ['mtb_xc', 'mtb_trail', 'mtb_enduro', 'mtb_dh'] },
-  { label: 'Экстрим и трюковые', values: ['bmx_race', 'bmx_park', 'dirt'] },
-  { label: 'Прочие', values: ['fat', 'folding', 'city', 'touring', 'cargo'] },
-]
+/** Maps a value list onto localized labels of the same dictionary. */
+function toOptions<TValue extends string>(
+  values: readonly TValue[],
+  labels: Readonly<Record<TValue, string>>,
+): LabelOption<TValue>[] {
+  return values.map((value) => ({ value, label: labels[value] }))
+}
 
 /**
  * Disciplines offered by Basic mode — the five everyday categories.
@@ -101,6 +74,101 @@ export const BASIC_BIKE_TYPES: readonly BikeType[] = [
   'fat',
   'city',
 ]
+
+/**
+ * All 17 disciplines in display order.
+ *
+ * The order matches `BIKE_TYPE_GROUPS`, so the flat list (Basic mode, storage
+ * validation, share summary labels) and the grouped Pro selector stay in sync.
+ */
+const BIKE_TYPE_VALUES: readonly BikeType[] = [
+  // Road & track
+  'road',
+  'tt',
+  'track',
+  // Gravel & cyclocross
+  'gravel',
+  'cyclocross',
+  // MTB (XC is the standard baseline, trail/enduro/DH are the softer Pro presets)
+  'mtb_xc',
+  'mtb_trail',
+  'mtb_enduro',
+  'mtb_dh',
+  // Extreme / trick
+  'bmx_race',
+  'bmx_park',
+  'dirt',
+  // Other
+  'fat',
+  'folding',
+  'city',
+  'touring',
+  'cargo',
+]
+
+/**
+ * All 17 disciplines in display order, captioned in the given language.
+ *
+ * The order matches `BIKE_TYPE_GROUPS`, so the flat list (Basic mode, storage
+ * validation, share summary labels) and the grouped Pro selector stay in sync.
+ */
+export function getBikeTypeOptions(
+  isProMode = true,
+  currentBikeType?: BikeType,
+  locale: Locale = DEFAULT_LOCALE,
+): BikeTypeOption[] {
+  const labels = getTranslations(locale).bikeTypes
+  if (isProMode) {
+    return toOptions(BIKE_TYPE_VALUES, labels)
+  }
+
+  // Basic mode only offers the five core categories, but the active selection is
+  // always kept, so a stored TT or BMX preset is never silently replaced.
+  const basicOptions = toOptions(BASIC_BIKE_TYPES, labels)
+  if (currentBikeType !== undefined && !BASIC_BIKE_TYPES.some((type) => type === currentBikeType)) {
+    basicOptions.push({ value: currentBikeType, label: labels[currentBikeType] })
+  }
+  return basicOptions
+}
+
+/** Default-locale discipline list (storage validation and older callers). */
+export const BIKE_TYPE_OPTIONS: BikeTypeOption[] = getBikeTypeOptions()
+
+/**
+ * Label of every discipline, keyed by `BikeType`, in the default language.
+ *
+ * Derived from the value list, so a label is written exactly once — in the
+ * dictionary of `@/core/i18n`.
+ */
+export const BIKE_TYPE_LABELS: Record<BikeType, string> = buildLabelMap(BIKE_TYPE_OPTIONS)
+
+/** Definition of one Pro-mode discipline category. */
+export interface BikeTypeGroupDefinition {
+  readonly id: BikeTypeGroupId
+  readonly values: readonly BikeType[]
+}
+
+/**
+ * `<optgroup>` categories of the Pro-mode discipline selector.
+ *
+ * Values are validated against `BIKE_TYPE_OPTIONS` by `getBikeTypeGroups()`.
+ */
+const BIKE_TYPE_GROUP_DEFS: readonly BikeTypeGroupDefinition[] = [
+  { id: 'road_track', values: ['road', 'tt', 'track'] },
+  { id: 'gravel_cross', values: ['gravel', 'cyclocross'] },
+  { id: 'mtb', values: ['mtb_xc', 'mtb_trail', 'mtb_enduro', 'mtb_dh'] },
+  { id: 'extreme', values: ['bmx_race', 'bmx_park', 'dirt'] },
+  { id: 'other', values: ['fat', 'folding', 'city', 'touring', 'cargo'] },
+]
+
+/** Default-locale category captions (older callers / documentation). */
+export const BIKE_TYPE_GROUPS: readonly {
+  readonly label: string
+  readonly values: readonly BikeType[]
+}[] = BIKE_TYPE_GROUP_DEFS.map((group) => ({
+  label: getTranslations(DEFAULT_LOCALE).bikeTypeGroups[group.id],
+  values: group.values,
+}))
 
 /**
  * Legacy discipline names stored by earlier releases.
@@ -139,20 +207,31 @@ export const BIKE_TYPE_EMOJI: Record<BikeType, string> = {
   cargo: '📦',
 }
 
+/** Luggage distributions, in display order. */
+const LUGGAGE_DISTRIBUTION_VALUES: readonly LuggageDistribution[] = [
+  'bikepacking',
+  'rear_rack',
+  'full_touring',
+  'front_cargo',
+]
+
 /**
  * Luggage distribution options: where the extra mass actually sits.
  *
  * The label tells the rider which setup it describes; the axle split itself
  * lives in `@/core/calculator` next to the physics.
  */
-export const LUGGAGE_DISTRIBUTION_OPTIONS: { value: LuggageDistribution; label: string }[] = [
-  { value: 'bikepacking', label: 'Байкпакинг (внутрирамка / руль / подседел)' },
-  { value: 'rear_rack', label: 'Задний багажник / баулы' },
-  { value: 'full_touring', label: 'Передний + задний багажники' },
-  { value: 'front_cargo', label: 'Передний груз / корзина / Cargo' },
-]
+export function getLuggageDistributionOptions(
+  locale: Locale = DEFAULT_LOCALE,
+): { value: LuggageDistribution; label: string }[] {
+  return toOptions(LUGGAGE_DISTRIBUTION_VALUES, getTranslations(locale).luggage)
+}
 
-/** Russian label of every luggage distribution, keyed by its value. */
+/** Default-locale luggage distribution options (validation / older callers). */
+export const LUGGAGE_DISTRIBUTION_OPTIONS: { value: LuggageDistribution; label: string }[] =
+  getLuggageDistributionOptions()
+
+/** Label of every luggage distribution in the default language. */
 export const LUGGAGE_DISTRIBUTION_LABELS: Record<LuggageDistribution, string> = buildLabelMap(
   LUGGAGE_DISTRIBUTION_OPTIONS,
 )
@@ -206,32 +285,6 @@ export function normalizeBikeType(value: unknown): BikeType | null {
   return LEGACY_BIKE_TYPE_ALIASES[value] ?? null
 }
 
-/**
- * Flat, ungrouped discipline list (Basic mode, and the fallback of the Pro
- * selector).
- *
- * Basic mode only offers the five core categories, but the active selection is
- * always kept in the list, so a stored TT or BMX preset is never silently
- * replaced by the first option when the user switches back to Basic mode.
- */
-export function getBikeTypeOptions(
-  isProMode: boolean,
-  currentBikeType?: BikeType,
-): BikeTypeOption[] {
-  if (isProMode) {
-    return [...BIKE_TYPE_OPTIONS]
-  }
-
-  const basicOptions = BIKE_TYPE_OPTIONS.filter((option) =>
-    BASIC_BIKE_TYPES.some((bikeType) => bikeType === option.value),
-  )
-  const current = BIKE_TYPE_OPTIONS.find((option) => option.value === currentBikeType)
-  if (current !== undefined && !basicOptions.some((option) => option.value === current.value)) {
-    basicOptions.push(current)
-  }
-  return basicOptions
-}
-
 /** `<optgroup>` ready shape of the Pro-mode selector. */
 export interface BikeTypeOptionGroup {
   readonly label: string
@@ -244,12 +297,11 @@ export interface BikeTypeOptionGroup {
  * Every discipline appears exactly once; groups with no known values are
  * dropped instead of rendering an empty `<optgroup>`.
  */
-export function getBikeTypeGroups(): BikeTypeOptionGroup[] {
-  return BIKE_TYPE_GROUPS.map((group) => ({
-    label: group.label,
-    options: group.values
-      .map((bikeType) => BIKE_TYPE_OPTIONS.find((option) => option.value === bikeType))
-      .filter((option): option is BikeTypeOption => option !== undefined),
+export function getBikeTypeGroups(locale: Locale = DEFAULT_LOCALE): BikeTypeOptionGroup[] {
+  const dict = getTranslations(locale)
+  return BIKE_TYPE_GROUP_DEFS.map((group) => ({
+    label: dict.bikeTypeGroups[group.id],
+    options: toOptions(group.values, dict.bikeTypes),
   })).filter((group) => group.options.length > 0)
 }
 
@@ -278,13 +330,21 @@ export const MTB_DISCIPLINES: readonly BikeType[] = [
   'mtb_dh',
 ]
 
-/** Segmented `Хардтейл` / `Двухподвес` control of the Pro section. */
-export const MTB_SUSPENSION_OPTIONS: { value: MtbSuspension; label: string }[] = [
-  { value: 'hardtail', label: 'Хардтейл' },
-  { value: 'full_suspension', label: 'Двухподвес' },
-]
+/** Frame types of the four MTB disciplines, in display order. */
+const MTB_SUSPENSION_VALUES: readonly MtbSuspension[] = ['hardtail', 'full_suspension']
 
-/** Russian label of every frame type, keyed by its value. */
+/** Segmented `Хардтейл` / `Двухподвес` control of the Pro section. */
+export function getMtbSuspensionOptions(
+  locale: Locale = DEFAULT_LOCALE,
+): { value: MtbSuspension; label: string }[] {
+  return toOptions(MTB_SUSPENSION_VALUES, getTranslations(locale).mtbSuspension)
+}
+
+/** Default-locale frame-type options (validation / older callers). */
+export const MTB_SUSPENSION_OPTIONS: { value: MtbSuspension; label: string }[] =
+  getMtbSuspensionOptions()
+
+/** Label of every frame type in the default language. */
 export const MTB_SUSPENSION_LABELS: Record<MtbSuspension, string> = buildLabelMap(
   MTB_SUSPENSION_OPTIONS,
 )
@@ -340,26 +400,37 @@ export function resolveMtbSuspension(
   return normalizeMtbSuspension(value) ?? fallback
 }
 
-/**
- * Riding-surface options — the seven canonical surfaces of the app, in display
- * order (smooth → rough → floatation).
- *
- * They replace the ten overlapping Stage-1 / Pro-mode entries: `Сухой асфальт`
- * absorbs `Асфальт (гладкий)`, `Лёгкий гравий / Грунт` absorbs `Грунт / Гравий`,
- * `МТБ трейл / Корни` absorbs `Корни / Бездорожье`, and the floatation surface
- * now covers mud as well. Stored presets are migrated by `normalizeSurface()`.
- */
-export const SURFACE_TYPE_OPTIONS: { value: SurfaceType; label: string }[] = [
-  { value: 'dry_asphalt', label: 'Сухой асфальт' },
-  { value: 'wet_asphalt', label: 'Мокрый асфальт' },
-  { value: 'cobbles', label: 'Брусчатка / Плитка' },
-  { value: 'gravel_light', label: 'Лёгкий гравий / Грунт' },
-  { value: 'gravel_rough', label: 'Грубый гравий' },
-  { value: 'mtb_trail', label: 'МТБ трейл / Корни' },
-  { value: 'mud_snow_sand', label: 'Грязь / Снег / Песок' },
+/** The seven canonical surfaces, in display order. */
+const SURFACE_TYPE_VALUES: readonly SurfaceType[] = [
+  'dry_asphalt',
+  'wet_asphalt',
+  'cobbles',
+  'gravel_light',
+  'gravel_rough',
+  'mtb_trail',
+  'mud_snow_sand',
 ]
 
-/** Russian label of every surface, keyed by its value. */
+/**
+ * Riding-surface options — the seven canonical surfaces of the app, in display
+ * order (smooth → rough → floatation), captioned in the given language.
+ *
+ * They replace the ten overlapping Stage-1 / Pro-mode entries: `dry_asphalt`
+ * absorbs the smooth-tarmac option, `gravel_light` the generic gravel one,
+ * `mtb_trail` the roots one, and the floatation surface now covers mud as well.
+ * Stored presets are migrated by `normalizeSurface()`.
+ */
+export function getSurfaceTypeOptions(
+  locale: Locale = DEFAULT_LOCALE,
+): { value: SurfaceType; label: string }[] {
+  return toOptions(SURFACE_TYPE_VALUES, getTranslations(locale).surfaces)
+}
+
+/** Default-locale surface options (validation / older callers). */
+export const SURFACE_TYPE_OPTIONS: { value: SurfaceType; label: string }[] =
+  getSurfaceTypeOptions()
+
+/** Label of every surface in the default language. */
 export const SURFACE_TYPE_LABELS: Record<SurfaceType, string> = buildLabelMap(SURFACE_TYPE_OPTIONS)
 
 /** Surface assumed when nothing else is known: dry, smooth tarmac. */
@@ -435,12 +506,35 @@ export function resolveSurfaceType(value: unknown, bikeType: BikeType): SurfaceT
   return normalizeSurface(value) ?? getDefaultSurfaceType(bikeType)
 }
 
+/** Tube / mounting types, in display order. */
+const TUBE_TYPE_VALUES: readonly TubeType[] = [
+  'tubes',
+  'tubeless',
+  'tubeless_insert',
+  'tubular',
+]
+
 /** Select option for a tube type (inner tube, tubeless, tubeless + insert). */
-export const TUBE_TYPE_OPTIONS: { value: TubeType; label: string }[] = [
-  { value: 'tubes', label: 'Камеры' },
-  { value: 'tubeless', label: 'Бескамерно' },
-  { value: 'tubeless_insert', label: 'Бескамерка + вставка' },
-  { value: 'tubular', label: 'Шоссейные трубки' },
+export function getTubeTypeOptions(
+  locale: Locale = DEFAULT_LOCALE,
+): { value: TubeType; label: string }[] {
+  return toOptions(TUBE_TYPE_VALUES, getTranslations(locale).tubeTypes)
+}
+
+/** Default-locale tube options (validation / older callers). */
+export const TUBE_TYPE_OPTIONS: { value: TubeType; label: string }[] = getTubeTypeOptions()
+
+/** Wheel diameters, in display order. */
+const WHEEL_DIAMETER_VALUES: readonly WheelDiameter[] = [
+  '700c',
+  '650b',
+  '32',
+  '29',
+  '27.5',
+  '26',
+  '24',
+  '20',
+  '16',
 ]
 
 /**
@@ -451,70 +545,117 @@ export const TUBE_TYPE_OPTIONS: { value: TubeType; label: string }[] = [
  * (24" BMX/cargo, 20" BMX/cargo/folding and the 16" Brompton-style folding
  * wheel). Which of them makes sense is decided by the discipline preset.
  */
-export const WHEEL_DIAMETER_OPTIONS: { value: WheelDiameter; label: string }[] = [
-  { value: '700c', label: '700c (28")' },
-  { value: '650b', label: '650b (27.5")' },
-  { value: '32', label: '32" (686 мм)' },
-  { value: '29', label: '29"' },
-  { value: '27.5', label: '27.5"' },
-  { value: '26', label: '26"' },
-  { value: '24', label: '24" (507 мм)' },
-  { value: '20', label: '20" (406 мм)' },
-  { value: '16', label: '16" (349 мм)' },
-]
+export function getWheelDiameterOptions(
+  locale: Locale = DEFAULT_LOCALE,
+): { value: WheelDiameter; label: string }[] {
+  return toOptions(WHEEL_DIAMETER_VALUES, getTranslations(locale).wheelDiameters)
+}
 
-/** Toggle option for the tire width unit. */
-export const TIRE_WIDTH_UNIT_OPTIONS: { value: TireWidthUnit; label: string }[] = [
-  { value: 'mm', label: 'мм' },
-  { value: 'in', label: 'дюймы' },
-]
+/** Default-locale wheel sizes (validation / older callers). */
+export const WHEEL_DIAMETER_OPTIONS: { value: WheelDiameter; label: string }[] =
+  getWheelDiameterOptions()
+
+/** Tire width units, in display order. */
+const TIRE_WIDTH_UNIT_VALUES: readonly TireWidthUnit[] = ['mm', 'in']
+
+/** Toggle option for the tire width unit (`мм` / `дюймы` in Russian). */
+export function getTireWidthUnitOptions(
+  locale: Locale = DEFAULT_LOCALE,
+): { value: TireWidthUnit; label: string }[] {
+  return toOptions(TIRE_WIDTH_UNIT_VALUES, getTranslations(locale).tireWidthUnits)
+}
+
+/** Default-locale width-unit toggle options. */
+export const TIRE_WIDTH_UNIT_OPTIONS: { value: TireWidthUnit; label: string }[] =
+  getTireWidthUnitOptions()
 
 /** Tire width unit shown on first launch (the stored width itself is always mm). */
 export const DEFAULT_TIRE_WIDTH_UNIT: TireWidthUnit = 'mm'
 
+/** ETRTO rim profiles, in display order. */
+const RIM_TYPE_VALUES: readonly RimType[] = ['hooked', 'hookless']
+
 /** ETRTO rim profile options — hookless rims carry a hard 5.0 bar limit. */
-export const RIM_TYPE_OPTIONS: { value: RimType; label: string }[] = [
-  { value: 'hooked', label: 'Клинчерный (Hooked)' },
-  { value: 'hookless', label: 'Беззацепный (Hookless)' },
-]
+export function getRimTypeOptions(
+  locale: Locale = DEFAULT_LOCALE,
+): { value: RimType; label: string }[] {
+  return toOptions(RIM_TYPE_VALUES, getTranslations(locale).rimTypes)
+}
+
+/** Default-locale rim profile options (validation / older callers). */
+export const RIM_TYPE_OPTIONS: { value: RimType; label: string }[] = getRimTypeOptions()
+
+/** Rim materials, in display order. */
+const RIM_MATERIAL_VALUES: readonly RimMaterial[] = ['alloy', 'carbon']
 
 /** Rim material options — carbon rims run slightly less pressure. */
-export const RIM_MATERIAL_OPTIONS: { value: RimMaterial; label: string }[] = [
-  { value: 'alloy', label: 'Алюминий' },
-  { value: 'carbon', label: 'Карбон' },
-]
+export function getRimMaterialOptions(
+  locale: Locale = DEFAULT_LOCALE,
+): { value: RimMaterial; label: string }[] {
+  return toOptions(RIM_MATERIAL_VALUES, getTranslations(locale).rimMaterials)
+}
+
+/** Default-locale rim material options (validation / older callers). */
+export const RIM_MATERIAL_OPTIONS: { value: RimMaterial; label: string }[] =
+  getRimMaterialOptions()
+
+/** Casing weave density buckets, in display order. */
+const CASING_TYPE_VALUES: readonly CasingType[] = ['race', 'standard', 'reinforced']
 
 /** Casing weave density options, labeled with the TPI bucket they represent. */
-export const CASING_TYPE_OPTIONS: { value: CasingType; label: string }[] = [
-  { value: 'race', label: 'Гоночный / Эластичный (120+ TPI)' },
-  { value: 'standard', label: 'Стандартный (60–120 TPI)' },
-  { value: 'reinforced', label: 'Усиленный / Антипробойный (27–60 TPI)' },
-]
+export function getCasingTypeOptions(
+  locale: Locale = DEFAULT_LOCALE,
+): { value: CasingType; label: string }[] {
+  return toOptions(CASING_TYPE_VALUES, getTranslations(locale).casings)
+}
+
+/** Default-locale casing options (validation / older callers). */
+export const CASING_TYPE_OPTIONS: { value: CasingType; label: string }[] =
+  getCasingTypeOptions()
+
+/** Ride priorities, in display order (comfort → balance → speed). */
+const RIDE_PRIORITY_VALUES: readonly RidePriority[] = ['comfort', 'balance', 'speed']
 
 /**
  * Ride priority options: comfort, the neutral balance and maximum rolling speed.
  *
  * The labels carry the effect of the multiplier so the long-form list explains
- * itself; the segmented Pro toggle uses `RIDE_PRIORITY_SHORT_OPTIONS`.
+ * itself; the segmented Pro toggle uses `getRidePriorityShortOptions()`.
  */
-export const RIDE_PRIORITY_OPTIONS: { value: RidePriority; label: string }[] = [
-  { value: 'comfort', label: 'Комфорт (Мягкость и зацеп)' },
-  { value: 'balance', label: 'Баланс (Оптимальное давление)' },
-  { value: 'speed', label: 'Скорость (Макс. накат)' },
-]
+export function getRidePriorityOptions(
+  locale: Locale = DEFAULT_LOCALE,
+): { value: RidePriority; label: string }[] {
+  return toOptions(RIDE_PRIORITY_VALUES, getTranslations(locale).ridePriorities)
+}
 
 /** Compact labels of the 3-segment ride priority toggle of the Pro section. */
-export const RIDE_PRIORITY_SHORT_OPTIONS: { value: RidePriority; label: string }[] = [
-  { value: 'comfort', label: 'Комфорт' },
-  { value: 'balance', label: 'Баланс' },
-  { value: 'speed', label: 'Скорость' },
-]
+export function getRidePriorityShortOptions(
+  locale: Locale = DEFAULT_LOCALE,
+): { value: RidePriority; label: string }[] {
+  return toOptions(RIDE_PRIORITY_VALUES, getTranslations(locale).ridePrioritiesShort)
+}
+
+/** Default-locale long-form priorities (validation / older callers). */
+export const RIDE_PRIORITY_OPTIONS: { value: RidePriority; label: string }[] =
+  getRidePriorityOptions()
+
+/** Default-locale compact priorities of the segmented toggle. */
+export const RIDE_PRIORITY_SHORT_OPTIONS: { value: RidePriority; label: string }[] =
+  getRidePriorityShortOptions()
+
+/** Calculator modes, in display order. */
+const CALCULATOR_MODE_VALUES: readonly CalculatorMode[] = ['basic', 'pro']
 
 /** Segmented `Базовый` / `Pro` switch shown at the top of the form. */
-export const CALCULATOR_MODE_OPTIONS: { value: CalculatorMode; label: string }[] = [
-  { value: 'basic', label: 'Базовый' },
-  { value: 'pro', label: 'Pro' },
-]
+export function getCalculatorModeOptions(
+  locale: Locale = DEFAULT_LOCALE,
+): { value: CalculatorMode; label: string }[] {
+  return toOptions(CALCULATOR_MODE_VALUES, getTranslations(locale).calculatorModes)
+}
+
+/** Default-locale mode switch options. */
+export const CALCULATOR_MODE_OPTIONS: { value: CalculatorMode; label: string }[] =
+  getCalculatorModeOptions()
 
 /** Rim profile used when nothing else is specified. */
 export const DEFAULT_RIM_TYPE: RimType = 'hooked'
@@ -707,11 +848,16 @@ export const DEFAULT_INPUT: CalculationInput = {
   },
 }
 
-/** Initial shape of the persisted user profile (Telegram CloudStorage). */
+/**
+ * Initial shape of the persisted user profile (Telegram CloudStorage).
+ *
+ * `preferredUnit` and `locale` are left unset on purpose: `loadUserData()`
+ * resolves them from the saved profile or the Telegram language, so a fresh
+ * English-speaking user starts in psi and a German one in bar.
+ */
 export const DEFAULT_USER_STORAGE: UserStorageSchema = {
   version: 1,
   riderWeightKg: 75,
-  preferredUnit: 'bar',
   preferredTireWidthUnit: DEFAULT_TIRE_WIDTH_UNIT,
   savedBikes: [],
   lastSelectedBikeId: null,

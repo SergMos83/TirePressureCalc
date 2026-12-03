@@ -14,9 +14,19 @@ import {
   resolveMtbSuspension,
 } from '@/core/defaults'
 import { hasUnsavedPresetChanges, resolveProSettings } from '@/core/inputState'
+import {
+  LOCALE_OPTIONS,
+  getDefaultPressureUnitForLocale,
+  getTranslations,
+  isLocale,
+  resolveLocale,
+  type Locale,
+  type TranslationDict,
+} from '@/core/i18n'
 import { useElementVisibility } from '@/hooks/useElementVisibility'
 import { loadUserData, saveUserData } from '@/services/storage'
 import {
+  getTelegramUserLanguageCode,
   initTelegramWebApp,
   openTelegramLink,
   triggerHapticNotification,
@@ -43,14 +53,14 @@ import type {
 // Colors come from the Telegram palette (`--tg-theme-*`, see `index.css`) with
 // desktop fallbacks, so the app follows the client's light/dark theme.
 const BUTTON_CLASS =
-  'min-h-11 flex-1 rounded-xl border border-app-border bg-app-bg px-2 text-sm text-app-text active:opacity-80'
+  'min-h-11 flex-1 rounded-xl border border-app-border bg-app-bg px-2 text-sm leading-tight text-app-text active:opacity-80'
 const COMPACT_BUTTON_CLASS =
-  'min-h-9 flex-1 rounded-lg border border-app-border bg-app-bg px-2 text-xs text-app-text active:opacity-80'
+  'min-h-9 flex-1 rounded-lg border border-app-border bg-app-bg px-2 text-xs leading-tight text-app-text active:opacity-80'
 /** "Обновить" gets the accent fill while the form differs from the preset. */
 const COMPACT_UPDATE_BUTTON_CLASS =
-  'min-h-9 flex-1 rounded-lg border border-app-accent bg-app-accent px-2 text-xs font-semibold text-app-accent-text active:opacity-80'
+  'min-h-9 flex-1 rounded-lg border border-app-accent bg-app-accent px-2 text-xs leading-tight font-semibold text-app-accent-text active:opacity-80'
 const COMPACT_DANGER_BUTTON_CLASS =
-  'min-h-9 flex-1 rounded-lg border border-app-danger/50 bg-app-bg px-2 text-xs text-app-danger active:opacity-80'
+  'min-h-9 flex-1 rounded-lg border border-app-danger/50 bg-app-bg px-2 text-xs leading-tight text-app-danger active:opacity-80'
 /** Footer feedback link: quiet by design, so it never competes with the form CTA. */
 const FEEDBACK_LINK_CLASS =
   'rounded px-2 py-1 text-xs text-app-muted underline underline-offset-2 active:opacity-70'
@@ -90,7 +100,17 @@ function App() {
     }
   }, [])
 
-  const unit: PressureUnit = userData.preferredUnit
+  // Until the profile arrives the Telegram language decides; afterwards the
+  // saved (or manually picked) locale is the single source of truth.
+  const locale: Locale = userData.locale ?? resolveLocale(getTelegramUserLanguageCode())
+  const t = getTranslations(locale)
+
+  // Screen readers and the browser spell checker follow the active language.
+  useEffect(() => {
+    document.documentElement.lang = locale
+  }, [locale])
+
+  const unit: PressureUnit = userData.preferredUnit ?? getDefaultPressureUnitForLocale(locale)
   const tireWidthUnit: TireWidthUnit = userData.preferredTireWidthUnit ?? DEFAULT_TIRE_WIDTH_UNIT
 
   const selectedBikeId = userData.lastSelectedBikeId
@@ -136,6 +156,18 @@ function App() {
     persistUserData({ ...userData, preferredUnit: nextUnit })
   }
 
+  /**
+   * Manual language switch: persisted like every other preference, so the mini
+   * app keeps it on the next launch (and across devices in Telegram).
+   */
+  const handleLocaleChange = (nextLocale: Locale) => {
+    if (nextLocale === locale) {
+      return
+    }
+    triggerHapticSelection()
+    persistUserData({ ...userData, locale: nextLocale })
+  }
+
   /** Display-only preference: the stored tire width in mm is left untouched. */
   const handleTireWidthUnitChange = (nextUnit: TireWidthUnit) => {
     if (nextUnit === tireWidthUnit) {
@@ -161,7 +193,7 @@ function App() {
   }
 
   const handleSaveNewBike = () => {
-    const enteredName = window.prompt('Название байка', suggestBikeName(userData.savedBikes))
+    const enteredName = window.prompt(t.bikeNamePrompt, suggestBikeName(userData.savedBikes, t))
     if (enteredName === null) {
       return
     }
@@ -199,7 +231,7 @@ function App() {
     if (selectedBike === null) {
       return
     }
-    const enteredName = window.prompt('Название байка', selectedBike.name)
+    const enteredName = window.prompt(t.bikeNamePrompt, selectedBike.name)
     if (enteredName === null) {
       return
     }
@@ -219,7 +251,7 @@ function App() {
     if (selectedBike === null) {
       return
     }
-    if (!window.confirm(`Удалить байк «${selectedBike.name}»?`)) {
+    if (!window.confirm(t.deleteConfirm(selectedBike.name))) {
       return
     }
     persistUserData({
@@ -248,26 +280,46 @@ function App() {
 
   return (
     <main className="mx-auto flex min-h-screen w-full max-w-md flex-col gap-4 bg-app-bg p-4 text-app-text">
-      <header className="flex flex-col gap-1">
-        <h1 className="text-2xl font-bold tracking-tight text-balance">Давление в покрышках</h1>
-        <p className="text-sm text-app-muted">Расчёт по весу и покрышке — точная настройка в Pro</p>
+      <header className="flex items-start justify-between gap-2">
+        <div className="flex min-w-0 flex-col gap-1">
+          <h1 className="text-2xl font-bold tracking-tight text-balance">{t.appTitle}</h1>
+          <p className="text-sm text-app-muted">{t.appSubtitle}</p>
+        </div>
+        {/* Compact language switcher: the native picker keeps 9 locales off the header width. */}
+        <select
+          aria-label={t.languageLabel}
+          className="h-9 shrink-0 rounded-lg border border-app-border bg-app-surface px-1.5 text-xs leading-tight font-medium text-app-text outline-none focus:border-app-accent"
+          onChange={(event) => {
+            if (isLocale(event.target.value)) {
+              handleLocaleChange(event.target.value)
+            }
+          }}
+          value={locale}
+        >
+          {LOCALE_OPTIONS.map((option) => (
+            <option key={option.value} value={option.value}>
+              {option.label}
+            </option>
+          ))}
+        </select>
       </header>
 
       <QuickPresetsBar
         input={input}
+        locale={locale}
         onApply={(preset) => handleInputChange(applyQuickPreset(input, preset))}
       />
 
       <section
-        aria-label="Мои байки"
+        aria-label={t.myBikes}
         className="flex flex-col gap-2 rounded-2xl border border-app-border bg-app-surface p-3"
       >
         <NativeSelect
-          ariaLabel="Сохранённый байк"
+          ariaLabel={t.savedBikeLabel}
           onChange={handleSelectBike}
           value={selectedBikeId ?? ''}
         >
-          <option value="">Новый / Текущий расчет</option>
+          <option value="">{t.newCalculation}</option>
           {userData.savedBikes.map((bike) => (
             <option key={bike.id} value={bike.id}>
               {bike.name}
@@ -276,10 +328,10 @@ function App() {
         </NativeSelect>
         <div className="flex gap-2">
           <button className={BUTTON_CLASS} onClick={handleSaveNewBike} type="button">
-            Сохранить новый
+            {t.saveNew}
           </button>
           <button className={BUTTON_CLASS} onClick={handleReset} type="button">
-            Сброс
+            {t.reset}
           </button>
         </div>
         {selectedBike !== null && (
@@ -287,7 +339,7 @@ function App() {
             {hasUnsavedChanges && (
               <p className="flex items-center gap-2 text-xs text-app-accent" role="status">
                 <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-app-accent" />
-                <span className="min-w-0 break-words">Есть несохранённые изменения</span>
+                <span className="min-w-0 break-words">{t.unsavedChanges}</span>
               </p>
             )}
             <div className="flex gap-2">
@@ -296,13 +348,13 @@ function App() {
                 onClick={handleUpdateBike}
                 type="button"
               >
-                Обновить
+                {t.update}
               </button>
               <button className={COMPACT_BUTTON_CLASS} onClick={handleRenameBike} type="button">
-                Переименовать
+                {t.rename}
               </button>
               <button className={COMPACT_DANGER_BUTTON_CLASS} onClick={handleDeleteBike} type="button">
-                Удалить
+                {t.delete}
               </button>
             </div>
           </div>
@@ -310,6 +362,7 @@ function App() {
       </section>
 
       <CalculatorForm
+        locale={locale}
         onChange={handleInputChange}
         onTireWidthUnitChange={handleTireWidthUnitChange}
         tireWidthUnit={tireWidthUnit}
@@ -319,6 +372,7 @@ function App() {
           <ResultDisplay
             cardRef={resultCardRef}
             input={input}
+            locale={locale}
             onToggleUnit={handleToggleUnit}
             result={result}
             tireWidthUnit={tireWidthUnit}
@@ -328,12 +382,12 @@ function App() {
       </CalculatorForm>
 
       {!isResultCardVisible && (
-        <StickyResultBar onTap={handleStickyResultTap} result={result} unit={unit} />
+        <StickyResultBar locale={locale} onTap={handleStickyResultTap} result={result} unit={unit} />
       )}
 
       <footer className="mt-auto flex justify-center pt-2">
         <button className={FEEDBACK_LINK_CLASS} onClick={handleOpenFeedback} type="button">
-          Нашли баг или есть идея? Написать в бот
+          {t.feedbackLink}
         </button>
       </footer>
     </main>
@@ -431,8 +485,8 @@ function createBikeId(): string {
   return `bike-${Date.now().toString(36)}`
 }
 
-function suggestBikeName(savedBikes: readonly BikeProfile[]): string {
-  return savedBikes.length === 0 ? 'Мой байк' : `Байк ${savedBikes.length + 1}`
+function suggestBikeName(savedBikes: readonly BikeProfile[], t: TranslationDict): string {
+  return savedBikes.length === 0 ? t.defaultBikeName : t.suggestedBikeName(savedBikes.length + 1)
 }
 
 export default App

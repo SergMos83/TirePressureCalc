@@ -155,6 +155,15 @@ export type WheelDiameter =
 /** Unit used to display the calculated pressure. */
 export type PressureUnit = 'bar' | 'psi'
 
+/**
+ * UI language of the app.
+ *
+ * Declared here (next to the other domain strings) so `UserStorageSchema` stays
+ * dependency-free; `@/core/i18n` re-exports it together with the dictionaries
+ * and the `LOCALE_OPTIONS` captions.
+ */
+export type Locale = 'ru' | 'en' | 'de' | 'fr' | 'es' | 'it' | 'zh' | 'ja' | 'ko'
+
 /** Unit used to enter / display the tire width (stored value is always mm). */
 export type TireWidthUnit = 'mm' | 'in'
 
@@ -341,9 +350,21 @@ export interface PressureResult {
 export interface UserStorageSchema {
   version: number
   riderWeightKg: number
-  preferredUnit: PressureUnit
+  /**
+   * Display unit of the pressure.
+   *
+   * Optional because it is resolved on load: an explicit saved choice wins,
+   * otherwise the default of the resolved locale applies
+   * (`getDefaultPressureUnitForLocale()` in `@/core/i18n`).
+   */
+  preferredUnit?: PressureUnit
   /** Optional: profiles stored before this field existed fall back to `'mm'`. */
   preferredTireWidthUnit?: TireWidthUnit
+  /**
+   * UI language picked by the rider. `undefined` means "not chosen yet": the
+   * Telegram profile language (`language_code`) decides instead.
+   */
+  locale?: Locale
   savedBikes: BikeProfile[]
   lastSelectedBikeId: string | null
 }

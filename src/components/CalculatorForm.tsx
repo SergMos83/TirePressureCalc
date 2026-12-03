@@ -1,21 +1,22 @@
 import { useState, type ReactNode } from 'react'
 import {
-  CALCULATOR_MODE_OPTIONS,
-  MTB_SUSPENSION_OPTIONS,
-  RIDE_PRIORITY_SHORT_OPTIONS,
-  SURFACE_TYPE_OPTIONS,
   TEMPERATURE_INPUT_MAX_C,
   TEMPERATURE_INPUT_MIN_C,
   TEMPERATURE_STEP_C,
-  TUBE_TYPE_OPTIONS,
-  WHEEL_DIAMETER_OPTIONS,
   getBikeTypeGroups,
   getBikeTypeOptions,
+  getCalculatorModeOptions,
   getDefaultLuggageDistribution,
+  getMtbSuspensionOptions,
+  getRidePriorityShortOptions,
+  getSurfaceTypeOptions,
+  getTubeTypeOptions,
+  getWheelDiameterOptions,
   normalizeLuggageDistribution,
   resolveMtbSuspension,
   resolveSurfaceType,
 } from '@/core/defaults'
+import { getTranslations, type Locale } from '@/core/i18n'
 import {
   applyBikeType,
   applyModeSwitch,
@@ -70,6 +71,8 @@ import type {
 interface CalculatorFormProps {
   value: CalculationInput
   tireWidthUnit: TireWidthUnit
+  /** Active UI language — every caption and option label follows it. */
+  locale: Locale
   onChange: (next: CalculationInput) => void
   onTireWidthUnitChange: (unit: TireWidthUnit) => void
   /** Rendered after the controls — the result card lives here (the result is live). */
@@ -79,10 +82,12 @@ interface CalculatorFormProps {
 export default function CalculatorForm({
   value,
   tireWidthUnit,
+  locale,
   onChange,
   onTireWidthUnitChange,
   children,
 }: CalculatorFormProps) {
+  const t = getTranslations(locale)
   const isProMode = value.isProMode === true
   const proSettings = resolveProSettings(value)
   const { bikeType, frontWheel, rearWheel } = value.bike
@@ -208,9 +213,9 @@ export default function CalculatorForm({
       onSubmit={(event) => event.preventDefault()}
     >
       <SegmentedField
-        ariaLabel="Режим расчёта"
+        ariaLabel={t.modeAriaLabel}
         onChange={handleModeChange}
-        options={CALCULATOR_MODE_OPTIONS}
+        options={getCalculatorModeOptions(locale)}
         value={isProMode ? 'pro' : 'basic'}
       />
 
@@ -219,6 +224,7 @@ export default function CalculatorForm({
         bikeWeightKg={value.bike.bikeWeightKg}
         gearWeightKg={value.gearWeightKg}
         isProMode={isProMode}
+        locale={locale}
         luggageDistribution={luggageDistribution}
         onBikeWeightChange={(bikeWeightKg) => updateBike({ bikeWeightKg })}
         onGearWeightChange={(gearWeightKg) => onChange({ ...value, gearWeightKg })}
@@ -230,20 +236,21 @@ export default function CalculatorForm({
       {!isProMode && (
         <section aria-labelledby="tire-title" className={CARD_CLASS}>
           <h2 className={GROUP_TITLE_CLASS} id="tire-title">
-            Покрышка
+            {t.tireSection}
           </h2>
           <TireWidthField
             id="tire-width"
-            label="Ширина покрышки"
+            label={t.tireWidth}
+            locale={locale}
             onChange={(tireWidthMm) => updateBothWheels({ tireWidthMm })}
             onUnitChange={onTireWidthUnitChange}
             tireWidthMm={frontWheel.tireWidthMm}
             unit={tireWidthUnit}
           />
           <PillField
-            label="Тип камеры"
+            label={t.tubeTypeLabel}
             onChange={(tubeType) => updateBothWheels({ tubeType })}
-            options={TUBE_TYPE_OPTIONS}
+            options={getTubeTypeOptions(locale)}
             value={frontWheel.tubeType}
           />
         </section>
@@ -251,7 +258,7 @@ export default function CalculatorForm({
 
       <section aria-labelledby="bike-title" className={CARD_CLASS}>
         <h2 className={GROUP_TITLE_CLASS} id="bike-title">
-          Велосипед и условия
+          {t.bikeConditions}
         </h2>
         {/*
           Basic mode offers the five core categories (the active discipline is
@@ -259,40 +266,37 @@ export default function CalculatorForm({
           all disciplines into <optgroup> categories.
         */}
         <SelectField
-          groups={isProMode ? getBikeTypeGroups() : undefined}
+          groups={isProMode ? getBikeTypeGroups(locale) : undefined}
           id="bike-type"
-          label="Тип велосипеда"
+          label={t.bikeTypeLabel}
           onChange={handleBikeTypeChange}
-          options={getBikeTypeOptions(isProMode, bikeType)}
+          options={getBikeTypeOptions(isProMode, bikeType, locale)}
           value={bikeType}
         />
         {isProMode && mtbSuspension !== null && (
           <div className="flex flex-col gap-1.5">
-            <p className={LABEL_CLASS}>Тип рамы МТБ</p>
+            <p className={LABEL_CLASS}>{t.mtbFrameLabel}</p>
             <SegmentedField
-              ariaLabel="Тип рамы МТБ"
+              ariaLabel={t.mtbFrameLabel}
               onChange={handleMtbSuspensionChange}
-              options={MTB_SUSPENSION_OPTIONS}
+              options={getMtbSuspensionOptions(locale)}
               value={mtbSuspension}
             />
-            <p className={HINT_CLASS}>
-              Хардтейл — жёсткий задний треугольник и более передняя посадка · Двухподвес —
-              амортизатор гасит удары
-            </p>
+            <p className={HINT_CLASS}>{t.mtbFrameHint}</p>
           </div>
         )}
         <SelectField
           id="wheel-diameter"
-          label="Диаметр колеса"
+          label={t.wheelDiameterLabel}
           onChange={handleWheelDiameterChange}
-          options={WHEEL_DIAMETER_OPTIONS}
+          options={getWheelDiameterOptions(locale)}
           value={frontWheel.diameter}
         />
         <SelectField
           id="surface-type"
-          label="Покрытие"
+          label={t.surfaceLabel}
           onChange={(surface) => onChange({ ...value, surface })}
-          options={SURFACE_TYPE_OPTIONS}
+          options={getSurfaceTypeOptions(locale)}
           // Legacy keys of stored presets are normalized, so the select always
           // shows one of the seven canonical surfaces.
           value={resolveSurfaceType(value.surface, bikeType)}
@@ -302,21 +306,18 @@ export default function CalculatorForm({
       {isProMode && (
         <section aria-labelledby="pro-title" className={CARD_CLASS}>
           <h2 className={GROUP_TITLE_CLASS} id="pro-title">
-            Pro-настройки
+            {t.proTitle}
           </h2>
 
           <div className="flex flex-col gap-1.5">
-            <p className={LABEL_CLASS}>Приоритет катания</p>
+            <p className={LABEL_CLASS}>{t.ridePriorityLabel}</p>
             <SegmentedField
-              ariaLabel="Приоритет катания"
+              ariaLabel={t.ridePriorityLabel}
               onChange={handleRidePriorityChange}
-              options={RIDE_PRIORITY_SHORT_OPTIONS}
+              options={getRidePriorityShortOptions(locale)}
               value={proSettings.ridePriority}
             />
-            <p className={HINT_CLASS}>
-              Комфорт −7% давления (мягче и цепче) · Баланс — базовый расчёт · Скорость +7% (жёстче
-              и быстрее катит)
-            </p>
+            <p className={HINT_CLASS}>{t.ridePriorityHint}</p>
           </div>
 
           {/* One column: the enlarged − / + buttons need the full bar width. */}
@@ -324,7 +325,8 @@ export default function CalculatorForm({
             <NumberField
               allowNegative
               id="inflation-temp"
-              label="Накачка"
+              label={t.inflationTempLabel}
+              locale={locale}
               max={TEMPERATURE_INPUT_MAX_C}
               min={TEMPERATURE_INPUT_MIN_C}
               onChange={(inflationTempC) => onChange({ ...value, inflationTempC })}
@@ -335,7 +337,8 @@ export default function CalculatorForm({
             <NumberField
               allowNegative
               id="riding-temp"
-              label="На улице"
+              label={t.ridingTempLabel}
+              locale={locale}
               max={TEMPERATURE_INPUT_MAX_C}
               min={TEMPERATURE_INPUT_MIN_C}
               onChange={(ridingTempC) => onChange({ ...value, ridingTempC })}
@@ -349,10 +352,10 @@ export default function CalculatorForm({
             checked={proSettings.estimateRimInflation}
             hint={
               proSettings.estimateRimInflation
-                ? 'Ширина на ободе = номинал + поправка на внутр. ширину обода'
-                : 'Используется фактический замер ширины — поправка на обод отключена'
+                ? t.rimInflationOnHint
+                : t.rimInflationOffHint
             }
-            label="Учитывать раздутие от обода"
+            label={t.rimInflationLabel}
             onChange={handleEstimateRimInflationChange}
           />
 
@@ -360,44 +363,43 @@ export default function CalculatorForm({
 
           <SwitchField
             checked={sameWheelSetup}
-            hint={
-              sameWheelSetup
-                ? 'Ширина, обод и каркас применяются сразу к обоим колёсам'
-                : 'Переднее и заднее колесо настраиваются отдельно'
-            }
-            label="Одинаковые настройки для обоих колёс"
+            hint={sameWheelSetup ? t.sameSetupOnHint : t.sameSetupOffHint}
+            label={t.sameSetupLabel}
             onChange={handleSameSetupChange}
           />
 
           {sameWheelSetup ? (
             <WheelCard
-              badgeLabel="П + З"
+              badgeLabel={t.bothBadge}
+              locale={locale}
               onTireWidthUnitChange={onTireWidthUnitChange}
               onWheelChange={updateBothWheels}
               position="front"
               showUnitToggle
               tireWidthUnit={tireWidthUnit}
-              title="Переднее и заднее колесо"
+              title={t.bothWheelsTitle}
               wheel={frontWheel}
             />
           ) : (
             <>
               <WheelCard
+                locale={locale}
                 onTireWidthUnitChange={onTireWidthUnitChange}
                 onWheelChange={(patch) => updateWheel('front', patch)}
                 position="front"
                 showUnitToggle
                 tireWidthUnit={tireWidthUnit}
-                title="Переднее колесо"
+                title={t.frontWheelTitle}
                 wheel={frontWheel}
               />
               <WheelCard
+                locale={locale}
                 onCopyFromFront={handleCopyFrontToRear}
                 onTireWidthUnitChange={onTireWidthUnitChange}
                 onWheelChange={(patch) => updateWheel('rear', patch)}
                 position="rear"
                 tireWidthUnit={tireWidthUnit}
-                title="Заднее колесо"
+                title={t.rearWheelTitle}
                 wheel={rearWheel}
               />
             </>

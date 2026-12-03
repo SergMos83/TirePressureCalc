@@ -24,12 +24,18 @@ import {
   resolveSurfaceType,
 } from '@/core/defaults'
 import {
+  getDefaultPressureUnitForLocale,
+  isLocale,
+  resolveLocale,
+} from '@/core/i18n'
+import {
   CLOUD_STORAGE_VALUE_LIMIT_BYTES,
   clearCloudStorageItem,
   readCloudStorageItem,
   utf8ByteLength,
   writeCloudStorageItem,
 } from '@/telegram/cloudStorage'
+import { getTelegramUserLanguageCode } from '@/telegram/webApp'
 import type {
   BikeProfile,
   BikeType,
@@ -72,18 +78,37 @@ const RIDE_PRIORITIES = RIDE_PRIORITY_OPTIONS.map((option) => option.value)
  *
  * Telegram CloudStorage is read first; `localStorage` covers a regular browser
  * (and a Telegram client too old to support the cloud storage).
+ *
+ * The UI language is resolved here too: an explicitly saved `locale` wins,
+ * otherwise the Telegram profile language decides (`resolveLocale()` of
+ * `@/core/i18n`, `'en'` for anything unknown). A profile that never stored a
+ * pressure unit receives the default of that language (bar in metric markets,
+ * psi in the English-speaking and CJK ones).
  */
 export async function loadUserData(): Promise<UserStorageSchema> {
   try {
     const raw = (await readCloudStorageItem(USER_STORAGE_KEY)) ?? readLocalStorageItem()
     if (raw === null) {
-      return cloneDefaultUserData()
+      return withResolvedLocale(cloneDefaultUserData())
     }
 
     const parsedJson: unknown = JSON.parse(raw)
-    return parseUserStorage(parsedJson) ?? cloneDefaultUserData()
+    return withResolvedLocale(parseUserStorage(parsedJson) ?? cloneDefaultUserData())
   } catch {
-    return cloneDefaultUserData()
+    return withResolvedLocale(cloneDefaultUserData())
+  }
+}
+
+/**
+ * Fills in the language and — only when nothing was saved yet — its default
+ * pressure unit. A stored unit is the rider's own choice and always wins.
+ */
+function withResolvedLocale(data: UserStorageSchema): UserStorageSchema {
+  const locale = data.locale ?? resolveLocale(getTelegramUserLanguageCode())
+  return {
+    ...data,
+    locale,
+    preferredUnit: data.preferredUnit ?? getDefaultPressureUnitForLocale(locale),
   }
 }
 
@@ -185,10 +210,12 @@ function parseUserStorage(value: unknown): UserStorageSchema | null {
     return null
   }
 
-  const preferredUnit = value.preferredUnit
-  if (!isOneOf(PRESSURE_UNITS, preferredUnit)) {
-    return null
-  }
+  // Optional since the i18n work: a profile saved before it (or one carrying an
+  // unknown unit) leaves the choice to `withResolvedLocale()`.
+  const preferredUnit = isOneOf(PRESSURE_UNITS, value.preferredUnit)
+    ? value.preferredUnit
+    : undefined
+  const locale = isLocale(value.locale) ? value.locale : undefined
 
   const rawBikes: unknown = value.savedBikes
   if (!Array.isArray(rawBikes)) {
@@ -222,6 +249,7 @@ function parseUserStorage(value: unknown): UserStorageSchema | null {
     riderWeightKg,
     preferredUnit,
     preferredTireWidthUnit,
+    locale,
     savedBikes,
     lastSelectedBikeId,
   }

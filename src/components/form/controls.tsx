@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from 'react'
-import { TIRE_WIDTH_UNIT_OPTIONS } from '@/core/defaults'
+import { getTireWidthUnitOptions } from '@/core/defaults'
+import { DEFAULT_LOCALE, getTranslations, type Locale } from '@/core/i18n'
 import {
   TIRE_WIDTH_STEP_INCHES,
   TIRE_WIDTH_STEP_MM,
@@ -49,6 +50,7 @@ const DEFAULT_STEP = 0.5
 
 interface StepperShellProps {
   label: string
+  locale: Locale
   unit?: string
   onDecrement: () => void
   onIncrement: () => void
@@ -56,11 +58,22 @@ interface StepperShellProps {
 }
 
 /** `[ − | value unit | + ]` pill with 48 px tall, finger-sized buttons. */
-function StepperShell({ label, unit, onDecrement, onIncrement, children }: StepperShellProps) {
+function StepperShell({
+  label,
+  locale,
+  unit,
+  onDecrement,
+  onIncrement,
+  children,
+}: StepperShellProps) {
+  const t = getTranslations(locale)
+  const decreaseLabel = t.decreaseAria(label)
+  const increaseLabel = t.increaseAria(label)
+
   return (
     <div className={STEPPER_SHELL_CLASS}>
       <button
-        aria-label={`Уменьшить: ${label}`}
+        aria-label={decreaseLabel}
         className={STEPPER_BUTTON_CLASS}
         onClick={onDecrement}
         type="button"
@@ -76,7 +89,7 @@ function StepperShell({ label, unit, onDecrement, onIncrement, children }: Stepp
         )}
       </div>
       <button
-        aria-label={`Увеличить: ${label}`}
+        aria-label={increaseLabel}
         className={STEPPER_BUTTON_CLASS}
         onClick={onIncrement}
         type="button"
@@ -99,6 +112,8 @@ interface NumberFieldProps {
   layout?: 'row' | 'stacked'
   /** Keeps a leading minus so negative temperatures can be typed. */
   allowNegative?: boolean
+  /** Language of the stepper aria labels (`ru` by default). */
+  locale?: Locale
   onChange: (next: number) => void
 }
 
@@ -117,6 +132,7 @@ export function NumberField({
   step = DEFAULT_STEP,
   layout = 'stacked',
   allowNegative = false,
+  locale = DEFAULT_LOCALE,
   onChange,
 }: NumberFieldProps) {
   const [draft, setDraft] = useState<NumberDraft>(() => ({ text: String(value), value }))
@@ -144,6 +160,7 @@ export function NumberField({
   const stepper = (
     <StepperShell
       label={label}
+      locale={locale}
       onDecrement={() => stepBy(-step)}
       onIncrement={() => stepBy(step)}
       unit={unit}
@@ -187,6 +204,8 @@ interface TireWidthFieldProps {
   label: string
   tireWidthMm: number
   unit: TireWidthUnit
+  /** Active UI language: unit captions and aria labels follow it. */
+  locale: Locale
   /** Hidden on the rear card: the unit is a single, app-wide preference. */
   showUnitToggle?: boolean
   onChange: (tireWidthMm: number) => void
@@ -199,8 +218,6 @@ interface TireWidthDraft {
   readonly unit: TireWidthUnit
 }
 
-const TIRE_UNIT_BADGES: Record<TireWidthUnit, string> = { mm: 'мм', in: 'дюйм' }
-
 /**
  * Tire width stepper with a `мм | дюймы` toggle. The model value stays in mm:
  * the unit only decides the displayed text and the step, so switching is
@@ -211,10 +228,12 @@ export function TireWidthField({
   label,
   tireWidthMm,
   unit,
+  locale,
   showUnitToggle = true,
   onChange,
   onUnitChange,
 }: TireWidthFieldProps) {
+  const t = getTranslations(locale)
   const [draft, setDraft] = useState<TireWidthDraft>(() => ({
     text: formatTireWidth(tireWidthMm, unit),
     tireWidthMm,
@@ -252,17 +271,17 @@ export function TireWidthField({
         </label>
         {showUnitToggle && (
           <div
-            aria-label="Единица ширины покрышки"
+            aria-label={t.tireWidthUnitAriaLabel}
             className="flex shrink-0 gap-0.5 rounded-lg border border-app-border bg-app-bg p-0.5"
             role="group"
           >
-            {TIRE_WIDTH_UNIT_OPTIONS.map((option) => (
+            {getTireWidthUnitOptions(locale).map((option) => (
               <button
                 aria-pressed={option.value === unit}
                 className={
                   option.value === unit
-                    ? 'rounded-md bg-app-accent px-2.5 py-1 text-xs font-semibold text-app-accent-text'
-                    : 'rounded-md px-2.5 py-1 text-xs text-app-muted active:opacity-70'
+                    ? 'rounded-md bg-app-accent px-2.5 py-1 text-xs leading-tight font-semibold text-app-accent-text'
+                    : 'rounded-md px-2.5 py-1 text-xs leading-tight text-app-muted active:opacity-70'
                 }
                 key={option.value}
                 onClick={() => handleUnitChange(option.value)}
@@ -276,9 +295,10 @@ export function TireWidthField({
       </div>
       <StepperShell
         label={label}
+        locale={locale}
         onDecrement={() => stepBy(-1)}
         onIncrement={() => stepBy(1)}
-        unit={TIRE_UNIT_BADGES[unit]}
+        unit={t.tireWidthUnits[unit]}
       >
         <input
           className={STEPPER_INPUT_CLASS}
@@ -325,8 +345,8 @@ export function SegmentedField<TValue extends string>({
             aria-pressed={isActive}
             className={
               isActive
-                ? 'min-h-10 flex-1 rounded-lg bg-app-accent px-2 text-sm font-semibold text-app-accent-text shadow-sm'
-                : 'min-h-10 flex-1 rounded-lg px-2 text-sm text-app-muted transition-colors active:bg-app-surface'
+                ? 'min-h-10 flex-1 rounded-lg bg-app-accent px-2 text-sm leading-tight font-semibold text-app-accent-text shadow-sm'
+                : 'min-h-10 flex-1 rounded-lg px-2 text-sm leading-tight text-app-muted transition-colors active:bg-app-surface'
             }
             key={option.value}
             onClick={() => onChange(option.value)}
@@ -379,8 +399,8 @@ export function PillField<TValue extends string>({
               aria-pressed={isActive}
               className={
                 isActive
-                  ? 'min-h-[46px] h-auto rounded-xl border border-app-accent bg-app-accent px-2.5 py-2 text-sm leading-snug font-semibold whitespace-normal break-words text-app-accent-text'
-                  : 'min-h-[46px] h-auto rounded-xl border border-app-border bg-app-bg px-2.5 py-2 text-sm leading-snug whitespace-normal break-words text-app-text active:opacity-70'
+                  ? 'min-h-[46px] h-auto rounded-xl border border-app-accent bg-app-accent px-2.5 py-2 text-sm leading-tight font-semibold whitespace-normal break-words text-app-accent-text'
+                  : 'min-h-[46px] h-auto rounded-xl border border-app-border bg-app-bg px-2.5 py-2 text-sm leading-tight whitespace-normal break-words text-app-text active:opacity-70'
               }
               key={option.value}
               onClick={() => handleSelect(option.value)}

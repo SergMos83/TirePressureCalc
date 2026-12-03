@@ -88,6 +88,8 @@
 
 
 
+
+
 ## 2026-12-03 — v2.3 Step 21: Seven Surface Types, Mud & the Cobblestone Fix
 - Files: создан `src/core/__tests__/surfaces.test.ts`; изменены `src/types/calculator.ts`, `src/core/{defaults,calculator,inputState,referenceDataset}.ts`, `src/services/storage.ts`, `src/components/CalculatorForm.tsx`, `src/core/__tests__/{calculator,v21Physics,v2StressMatrix,mtbSuspension}.test.ts`, `TASK.md`, `AGENT_LOG.md`.
 - Summary: баг `cobbles` (плато 0.98 от 34 мм давало гравийной 45 мм ~2.4 bar, как на сухом асфальте) заменён кривой `SURFACE_WIDTH_CURVES` 0.84@25 → 0.96@34 → 0.78@45 с жёстким капом 0.96 для ≥34 мм, поверхности сведены к 7 ключам (`mud_snow_sand` добавляет грязь, `gravel_light=0.88`, `mtb_trail=0.86`), миграция легаси-ключей `normalizeSurface()` в storage/форме + дефолтная поверхность по дисциплине (циклокросс → грязь).
@@ -97,4 +99,10 @@
 - Files: изменены `src/core/shareSummary.ts`, `src/core/tireWidth.ts`, `src/core/defaults.ts`, `src/components/ResultDisplay.tsx`, `src/components/result/TireCrossSection.tsx`, `src/components/result/pressureFormat.ts`, `src/components/CalculatorForm.tsx`, `src/App.tsx`, `AGENT_LOG.md`.
 - Summary: строка покрышек в сводке — `29" × 2.25"` / `20" × 43.7 мм` (диаметр колеса + ширина в активной единице, при разных колёсах две строки, в Pro с раздутием `обод 30 мм`), hero-карточка и кросс-секция показывают номинал → факт в мм/дюймах, psi везде выводится из округлённого bar (`3.1 bar → 45 psi`), `city` переименован в «Городской / Минивело / Складной», нижняя кнопка «Рассчитать» удалена (вес райдера сохраняется при правке).
 - Build: ok (oxlint 0 ошибок / 0 предупреждений на 51 файле, `tsc -b` + `vite build` 54 модуля)
+
+## 2026-12-03 — v2.4 Step 23: Multi-Language UI (9 Locales) & Locale Default Units
+- Files: созданы `src/core/i18n.ts`, `src/core/__tests__/i18n.test.ts`; изменены `src/types/calculator.ts`, `src/core/{defaults,shareSummary,thermalAlerts,tireWidth}.ts`, `src/services/storage.ts`, `src/telegram/webApp.ts`, `src/App.tsx`, `src/components/{CalculatorForm,ResultDisplay,StarsSupportCard,QuickPresetsBar}.tsx`, `src/components/form/{MassCard,WheelCard,CargoDistributionCards,controls}.tsx`, `src/components/result/{StickyResultBar,AxleSplitGauge,TireCrossSection}.tsx`, `server/feedback.ts`, `src/core/__tests__/feedback.test.ts`, `AGENT_LOG.md`.
+- Summary: типизированный `Record<Locale, TranslationDict>` на 9 языков (ru/en/de/fr/es/it/zh/ja/ko) с `resolveLocale()` (префикс кода, fallback `en`), `getDefaultPressureUnitForLocale()` (bar для ru/de/fr/es/it, psi для en/zh/ja/ko), локализованными `get*Options(locale)`, `formatCalculationSummary(..., locale)` и thermal-предупреждениями; в `<header>` добавлен компактный переключатель языка с сохранением в `user_data_v1` (`locale?`, `preferredUnit?` резолвится из Telegram `language_code`); бот отвечает на языке `from.language_code`, несёт `LANG:` в админ-шапке для ответа и оставляет админ-сообщения русскими.
+- Build: ok (`npm.cmd test` 144/144, oxlint 0/0 на 53 файлах, `tsc -b` + `vite build` 55 модулей).
+
 

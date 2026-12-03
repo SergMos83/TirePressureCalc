@@ -70,12 +70,13 @@ function withConsoleWarn<T>(run: () => Promise<T>): {
   return { result, messages }
 }
 
-function botUser(id: number, username?: string): Record<string, unknown> {
+function botUser(id: number, username?: string, languageCode = 'ru'): Record<string, unknown> {
   return {
     id,
     first_name: 'Сергей',
     last_name: 'М',
     ...(username === undefined ? {} : { username }),
+    language_code: languageCode,
   }
 }
 
@@ -216,9 +217,9 @@ describe('feedback flow — forwarding to the developer', () => {
     const header = String(firstCall(calls, 'sendMessage').text)
     assert.equal(
       header,
-      '📩 Новое обращение [UID:424242] от Сергей М (@sergm):' + `\n\n${ADMIN_REPLY_HINT}`,
+      '📩 Новое обращение [UID:424242 LANG:ru] от Сергей М (@sergm):' + `\n\n${ADMIN_REPLY_HINT}`,
     )
-    assert.match(header, /\[UID:(\d+)\]/)
+    assert.match(header, /\[UID:(\d+) LANG:ru\]/)
     // The hint tells the developer how to answer, and it must not shadow the id.
     assert.ok(header.includes(ADMIN_REPLY_HINT), 'the header explains the Reply gesture')
     assert.ok(header.includes('[UID:...]'), 'the hint names the token it needs')
@@ -247,7 +248,8 @@ describe('feedback flow — forwarding to the developer', () => {
     assert.equal(outcome, 'feedback_forwarded')
     assert.equal(
       firstCall(calls, 'sendMessage').text,
-      '📩 Новое обращение [UID:424242] от Сергей М (@без_username):' + `\n\n${ADMIN_REPLY_HINT}`,
+      '📩 Новое обращение [UID:424242 LANG:ru] от Сергей М (@без_username):' +
+        `\n\n${ADMIN_REPLY_HINT}`,
     )
     assert.equal(firstCall(calls, 'copyMessage').message_id, 10)
   })
@@ -362,7 +364,7 @@ describe('feedback flow — forwarding to the developer', () => {
             message_id: 12,
             date: 0,
             chat: { id: Number(ADMIN_CHAT_ID), type: 'private' },
-            text: '📩 Новое обращение [UID:424242] от Сергей М (@sergm):',
+            text: '📩 Новое обращение [UID:424242 LANG:ru] от Сергей М (@sergm):',
           },
         },
         botUser(Number(ADMIN_CHAT_ID)),
@@ -397,7 +399,7 @@ describe('feedback flow — forwarding to the developer', () => {
             message_id: 12,
             date: 0,
             chat: { id: Number(ADMIN_CHAT_ID), type: 'private' },
-            text: '📩 Новое обращение [UID:424242] от Сергей М (@sergm):',
+            text: '📩 Новое обращение [UID:424242 LANG:ru] от Сергей М (@sergm):',
           },
         },
         botUser(Number(ADMIN_CHAT_ID)),
@@ -430,7 +432,7 @@ describe('feedback flow — forwarding to the developer', () => {
             message_id: 12,
             date: 0,
             chat: { id: Number(ADMIN_CHAT_ID), type: 'private' },
-            text: '📩 Новое обращение [UID:424242] от Сергей М (@sergm):',
+            text: '📩 Новое обращение [UID:424242 LANG:ru] от Сергей М (@sergm):',
           },
         },
         botUser(Number(ADMIN_CHAT_ID)),
@@ -465,6 +467,96 @@ describe('feedback flow — forwarding to the developer', () => {
 
     assert.equal(outcome, 'ignored')
     assert.deepEqual(calls, [])
+  })
+})
+
+describe('feedback flow — localized answers', () => {
+  test('/start answers a German rider in German and keeps the keyboard intact', async () => {
+    const { callApi, calls } = recordingApi()
+
+    const outcome = await handleFeedbackUpdate(
+      messageUpdate('/start', {}, botUser(USER_ID, 'sergm', 'de-AT')),
+      ENV,
+      callApi,
+    )
+
+    assert.equal(outcome, 'start')
+    const payload = firstCall(calls, 'sendMessage')
+    assert.ok(String(payload.text).startsWith('👋 Hallo!'), String(payload.text))
+    const keyboard = payload.reply_markup as { inline_keyboard: unknown[][] }
+    assert.deepEqual(keyboard.inline_keyboard[0][0], {
+      text: '🧮 Rechner öffnen',
+      web_app: { url: DEFAULT_WEB_APP_URL },
+    })
+    assert.deepEqual(keyboard.inline_keyboard[0][1], {
+      text: '🛠 Fehler / Idee melden',
+      callback_data: START_FEEDBACK_CALLBACK,
+    })
+  })
+
+  test('/feedback prompts in the script of a zh-hans profile', async () => {
+    const { callApi, calls } = recordingApi()
+
+    const outcome = await handleFeedbackUpdate(
+      messageUpdate('/feedback', {}, botUser(USER_ID, 'sergm', 'zh-hans')),
+      ENV,
+      callApi,
+    )
+
+    assert.equal(outcome, 'feedback_prompt')
+    const payload = firstCall(calls, 'sendMessage')
+    assert.equal(
+      payload.text,
+      '🛠 请在一条消息中写下你的反馈、Bug 报告或想法（可以附上截图）。我会直接转给开发者。',
+    )
+    const markup = payload.reply_markup as { input_field_placeholder: string }
+    assert.equal(markup.input_field_placeholder, '描述 Bug 或想法...')
+  })
+
+  test('an unknown language falls back to English while the admin header stays Russian', async () => {
+    const { callApi, calls } = recordingApi()
+
+    const outcome = await handleFeedbackUpdate(
+      messageUpdate('App crashes on save', {}, botUser(USER_ID, 'sergm', 'xx-YY')),
+      ENV,
+      callApi,
+    )
+
+    assert.equal(outcome, 'feedback_forwarded')
+    assert.equal(
+      firstCall(calls, 'sendMessage').text,
+      '📩 Новое обращение [UID:424242 LANG:en] от Сергей М (@sergm):' +
+        `\n\n${ADMIN_REPLY_HINT}`,
+    )
+    assert.equal(
+      calls[2].payload.text,
+      '✅ Thanks! Your message has been sent to the developer.',
+    )
+  })
+
+  test('a developer answer to a German report greets the rider in German', async () => {
+    const { callApi, calls } = recordingApi()
+
+    const outcome = await handleFeedbackUpdate(
+      messageUpdate(
+        'Wir schauen es uns an!',
+        {
+          reply_to_message: {
+            message_id: 12,
+            date: 0,
+            chat: { id: Number(ADMIN_CHAT_ID), type: 'private' },
+            text: '📩 Новое обращение [UID:424242 LANG:de] от Сергей М (@sergm):',
+          },
+        },
+        botUser(Number(ADMIN_CHAT_ID)),
+      ),
+      ENV,
+      callApi,
+    )
+
+    assert.equal(outcome, 'feedback_reply')
+    assert.equal(calls[0].payload.chat_id, USER_ID)
+    assert.equal(calls[0].payload.text, '💬 Antwort des Entwicklers:')
   })
 })
 

@@ -1,7 +1,10 @@
+import { getTranslations, type Locale } from '@/core/i18n'
 import type { AxleLoadSplit } from '@/core/calculator'
 
 interface AxleSplitGaugeProps {
   split: AxleLoadSplit
+  /** Active UI language of the captions and the aria label. */
+  locale: Locale
 }
 
 const TRACK_X0 = 12
@@ -12,25 +15,27 @@ const TRACK_X1 = 288
  * the split point. Colors come from `currentColor`, so the gauge follows the
  * Telegram accent in both themes.
  */
-export default function AxleSplitGauge({ split }: AxleSplitGaugeProps) {
+export default function AxleSplitGauge({ split, locale }: AxleSplitGaugeProps) {
+  const t = getTranslations(locale)
   const frontPercent = Math.round(split.frontShare * 100)
   const rearPercent = 100 - frontPercent
   const markerX = TRACK_X0 + (TRACK_X1 - TRACK_X0) * split.frontShare
+  const ariaLabel = t.axleSplitAria(frontPercent, rearPercent)
 
   return (
     <figure className="flex flex-col gap-1.5">
       <figcaption className="flex items-baseline justify-between text-xs text-app-muted">
         <span>
           <span className="text-sm font-semibold text-app-text tabular-nums">{frontPercent}%</span>{' '}
-          перед · {Math.round(split.frontKg)} кг
+          {t.frontLabel.toLowerCase()} · {Math.round(split.frontKg)} {t.kgUnit}
         </span>
         <span>
-          {Math.round(split.rearKg)} кг · зад{' '}
+          {Math.round(split.rearKg)} {t.kgUnit} · {t.rearLabel.toLowerCase()}{' '}
           <span className="text-sm font-semibold text-app-text tabular-nums">{rearPercent}%</span>
         </span>
       </figcaption>
       <svg
-        aria-label={`Распределение нагрузки: перед ${frontPercent}%, зад ${rearPercent}%`}
+        aria-label={ariaLabel}
         className="h-8 w-full text-app-accent"
         role="img"
         viewBox="0 0 300 32"

@@ -1,9 +1,12 @@
 import { PRESSURE_UNIT_LABELS, formatPressure } from '@/components/result/pressureFormat'
+import { getTranslations, type Locale } from '@/core/i18n'
 import type { PressureResult, PressureUnit } from '@/types/calculator'
 
 interface StickyResultBarProps {
   result: PressureResult
   unit: PressureUnit
+  /** Active UI language of the front / rear captions. */
+  locale: Locale
   /** Brings the real result card back into view. */
   onTap: () => void
 }
@@ -13,24 +16,25 @@ interface StickyResultBarProps {
  * bottom-0`). It only appears while the main result card is off-screen, so the
  * numbers stay one tap away after scrolling deep into the form.
  */
-export default function StickyResultBar({ result, unit, onTap }: StickyResultBarProps) {
+export default function StickyResultBar({ result, unit, locale, onTap }: StickyResultBarProps) {
+  const t = getTranslations(locale)
   const unitLabel = PRESSURE_UNIT_LABELS[unit]
 
   return (
     <button
-      className="sticky bottom-0 z-20 flex items-center justify-between gap-3 rounded-2xl border border-app-accent bg-app-surface px-4 py-2.5 text-sm shadow-lg active:opacity-80"
+      className="sticky bottom-0 z-20 flex items-center justify-between gap-3 rounded-2xl border border-app-accent bg-app-surface px-4 py-2.5 text-sm leading-tight shadow-lg active:opacity-80"
       onClick={onTap}
       type="button"
     >
       <span className="flex min-w-0 flex-wrap items-baseline gap-x-2 font-semibold text-app-text tabular-nums">
         <span>
-          Перед: {formatPressure(result.front.bar, result.front.psi, unit)} {unitLabel}
+          {t.frontLabel}: {formatPressure(result.front.bar, result.front.psi, unit)} {unitLabel}
         </span>
         <span aria-hidden="true" className="text-app-muted">
           •
         </span>
         <span>
-          Зад: {formatPressure(result.rear.bar, result.rear.psi, unit)} {unitLabel}
+          {t.rearLabel}: {formatPressure(result.rear.bar, result.rear.psi, unit)} {unitLabel}
         </span>
       </span>
       <svg
