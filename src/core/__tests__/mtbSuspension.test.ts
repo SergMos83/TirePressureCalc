@@ -82,7 +82,7 @@ function buildMtbInput(setup: MtbSetup): CalculationInput {
   return {
     riderWeightKg: setup.riderWeightKg ?? HEAVY_RIDER_KG,
     gearWeightKg: 0,
-    surface: setup.surface ?? 'roots',
+    surface: setup.surface ?? 'mtb_trail',
     mtbSuspension: setup.mtbSuspension,
     bike: {
       bikeType: setup.bikeType,
@@ -103,7 +103,7 @@ function buildRoadInput(): CalculationInput {
   return {
     riderWeightKg: 80,
     gearWeightKg: 0,
-    surface: 'tarmac',
+    surface: 'dry_asphalt',
     bike: {
       bikeType: 'road',
       bikeWeightKg: 9,
@@ -167,7 +167,7 @@ describe('v2.0 Step 3: MTB hardtail / full-suspension', () => {
       const input: CalculationInput = {
         riderWeightKg: 85,
         gearWeightKg: 0,
-        surface: 'tarmac',
+        surface: 'dry_asphalt',
         bike: { bikeType, bikeWeightKg: 9, frontWheel: wheel, rearWheel: { ...wheel } },
       }
       const withoutField = calculateTirePressure(input)

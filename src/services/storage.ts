@@ -10,7 +10,6 @@ import {
   RIDE_PRIORITY_OPTIONS,
   RIM_MATERIAL_OPTIONS,
   RIM_TYPE_OPTIONS,
-  SURFACE_TYPE_OPTIONS,
   TEMPERATURE_MAX_C,
   TEMPERATURE_MIN_C,
   TIRE_WIDTH_UNIT_OPTIONS,
@@ -22,6 +21,7 @@ import {
   normalizeLuggageDistribution,
   normalizeMtbSuspension,
   resolveMtbSuspension,
+  resolveSurfaceType,
 } from '@/core/defaults'
 import {
   CLOUD_STORAGE_VALUE_LIMIT_BYTES,
@@ -59,7 +59,6 @@ const SUPPORTED_STORAGE_VERSION = 1
 const PRESSURE_UNITS: readonly PressureUnit[] = ['bar', 'psi']
 const TUBE_TYPES = TUBE_TYPE_OPTIONS.map((option) => option.value)
 const WHEEL_DIAMETERS = WHEEL_DIAMETER_OPTIONS.map((option) => option.value)
-const SURFACE_TYPES = SURFACE_TYPE_OPTIONS.map((option) => option.value)
 const TIRE_WIDTH_UNITS: readonly TireWidthUnit[] = TIRE_WIDTH_UNIT_OPTIONS.map(
   (option) => option.value,
 )
@@ -264,7 +263,10 @@ function parseBikeProfile(value: unknown, fallbackRiderWeightKg: number): BikePr
   const gearWeightKg = isNonNegativeNumber(value.gearWeightKg)
     ? value.gearWeightKg
     : DEFAULT_INPUT.gearWeightKg
-  const surface = isOneOf(SURFACE_TYPES, value.surface) ? value.surface : DEFAULT_INPUT.surface
+  // Legacy surface keys ('tarmac', 'gravel', 'roots', 'snow_sand') migrate onto
+  // the seven canonical surfaces; an unknown value falls back to the discipline
+  // default, so a preset saved by an earlier release keeps its pressure class.
+  const surface = resolveSurfaceType(value.surface, bikeType)
   // Added with the cargo/luggage work: older presets fall back to the discipline default.
   const luggageDistribution =
     normalizeLuggageDistribution(value.luggageDistribution) ??

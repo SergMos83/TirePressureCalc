@@ -5,11 +5,14 @@ import {
   TEMPERATURE_INPUT_MIN_C,
   getDefaultLuggageDistribution,
   getDefaultMtbSuspension,
+  getDefaultSurfaceType,
   getDefaultWheelSpec,
   getTireWidthForWheelDiameter,
   normalizeLuggageDistribution,
   normalizeMtbSuspension,
+  normalizeSurface,
   resolveMtbSuspension,
+  resolveSurfaceType,
 } from '@/core/defaults'
 import type {
   BikeProfile,
@@ -19,6 +22,7 @@ import type {
   MtbSuspension,
   ProSettings,
   RidePriority,
+  SurfaceType,
   WheelDiameter,
   WheelSpec,
 } from '@/types/calculator'
@@ -76,13 +80,15 @@ export function applyModeSwitch(input: CalculationInput, isProMode: boolean): Ca
  * bike type (`@/core/defaults`), so picking a fat bike immediately yields
  * 100 mm tires on 80 mm rims and a road bike 28 mm on 19 mm. The luggage
  * distribution follows the discipline too (rear rack for touring, front cargo
- * for a cargo bike, bikepacking elsewhere), and so does the MTB frame type.
+ * for a cargo bike, bikepacking elsewhere), and so do the MTB frame type and the
+ * typical surface (cyclocross starts in the mud).
  */
 export function applyBikeType(input: CalculationInput, bikeType: BikeType): CalculationInput {
   const wheel = getDefaultWheelSpec(bikeType)
 
   return {
     ...input,
+    surface: nextSurfaceType(input.bike.bikeType, input.surface, bikeType),
     luggageDistribution: getDefaultLuggageDistribution(bikeType),
     mtbSuspension: nextMtbSuspension(input.bike.bikeType, input.mtbSuspension, bikeType),
     bike: {
@@ -92,6 +98,26 @@ export function applyBikeType(input: CalculationInput, bikeType: BikeType): Calc
       rearWheel: { ...wheel },
     },
   }
+}
+
+/**
+ * Surface after a discipline change.
+ *
+ * A surface the rider picked by hand (i.e. one that is not the previous
+ * discipline's default) survives the switch; otherwise the new discipline's
+ * typical surface applies — so a cyclocross preset lands on `Грязь / Снег / Песок`
+ * and an MTB preset on `МТБ трейл / Корни` without any extra tap. Legacy keys are
+ * normalized first, so a stored preset can never leak an obsolete surface.
+ */
+function nextSurfaceType(
+  previousBikeType: BikeType,
+  current: SurfaceType,
+  nextBikeType: BikeType,
+): SurfaceType {
+  const nextDefault = getDefaultSurfaceType(nextBikeType)
+  const previousDefault = getDefaultSurfaceType(previousBikeType)
+  const currentSurface = normalizeSurface(current) ?? previousDefault
+  return currentSurface === previousDefault ? nextDefault : currentSurface
 }
 
 /**
@@ -220,7 +246,8 @@ export function hasUnsavedPresetChanges(
 
   return (
     input.bike.bikeType !== activeBike.bikeType ||
-    input.surface !== activeBike.surface ||
+    resolveSurfaceType(input.surface, input.bike.bikeType) !==
+      resolveSurfaceType(activeBike.surface, activeBike.bikeType) ||
     resolveLuggageDistribution(input.luggageDistribution, input.bike.bikeType) !==
       resolveLuggageDistribution(activeBike.luggageDistribution, activeBike.bikeType) ||
     resolveMtbSuspension(input.bike.bikeType, input.mtbSuspension) !==

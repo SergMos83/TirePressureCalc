@@ -14,6 +14,7 @@ import {
   getDefaultLuggageDistribution,
   normalizeLuggageDistribution,
   resolveMtbSuspension,
+  resolveSurfaceType,
 } from '@/core/defaults'
 import {
   applyBikeType,
@@ -295,7 +296,9 @@ export default function CalculatorForm({
           label="Покрытие"
           onChange={(surface) => onChange({ ...value, surface })}
           options={SURFACE_TYPE_OPTIONS}
-          value={value.surface}
+          // Legacy keys of stored presets are normalized, so the select always
+          // shows one of the seven canonical surfaces.
+          value={resolveSurfaceType(value.surface, bikeType)}
         />
       </section>
 

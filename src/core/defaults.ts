@@ -91,7 +91,7 @@ export const BIKE_TYPE_GROUPS: readonly BikeTypeGroupDefinition[] = [
  * cross-country preset (`'mtb_xc'`) — the firm, supportive everyday trail
  * baseline — while the softer `'mtb_trail'` / `'mtb_enduro'` / `'mtb_dh'`
  * presets live in Pro mode. Floatation riding is a Basic need, so the fat bike
- * is part of the short list (and `'snow_sand'` is part of the shared
+ * is part of the short list (and `'mud_snow_sand'` is part of the shared
  * `SURFACE_TYPE_OPTIONS`, visible in both modes).
  */
 export const BASIC_BIKE_TYPES: readonly BikeType[] = [
@@ -341,23 +341,99 @@ export function resolveMtbSuspension(
 }
 
 /**
- * Select option for a riding surface.
+ * Riding-surface options — the seven canonical surfaces of the app, in display
+ * order (smooth → rough → floatation).
  *
- * The Stage-1 surfaces stay first (stored presets keep validating), the finer
- * Pro-mode surfaces follow, ending with the floatation `'snow_sand'`.
+ * They replace the ten overlapping Stage-1 / Pro-mode entries: `Сухой асфальт`
+ * absorbs `Асфальт (гладкий)`, `Лёгкий гравий / Грунт` absorbs `Грунт / Гравий`,
+ * `МТБ трейл / Корни` absorbs `Корни / Бездорожье`, and the floatation surface
+ * now covers mud as well. Stored presets are migrated by `normalizeSurface()`.
  */
 export const SURFACE_TYPE_OPTIONS: { value: SurfaceType; label: string }[] = [
   { value: 'dry_asphalt', label: 'Сухой асфальт' },
   { value: 'wet_asphalt', label: 'Мокрый асфальт' },
-  { value: 'gravel', label: 'Грунт / Гравий' },
-  { value: 'roots', label: 'Корни / Бездорожье' },
-  { value: 'tarmac', label: 'Асфальт (гладкий)' },
-  { value: 'cobbles', label: 'Брусчатка / Кобблстоун' },
-  { value: 'gravel_light', label: 'Лёгкий гравий' },
+  { value: 'cobbles', label: 'Брусчатка / Плитка' },
+  { value: 'gravel_light', label: 'Лёгкий гравий / Грунт' },
   { value: 'gravel_rough', label: 'Грубый гравий' },
-  { value: 'mtb_trail', label: 'МТБ трейл' },
-  { value: 'snow_sand', label: 'Снег / Песок' },
+  { value: 'mtb_trail', label: 'МТБ трейл / Корни' },
+  { value: 'mud_snow_sand', label: 'Грязь / Снег / Песок' },
 ]
+
+/** Russian label of every surface, keyed by its value. */
+export const SURFACE_TYPE_LABELS: Record<SurfaceType, string> = buildLabelMap(SURFACE_TYPE_OPTIONS)
+
+/** Surface assumed when nothing else is known: dry, smooth tarmac. */
+export const DEFAULT_SURFACE_TYPE: SurfaceType = 'dry_asphalt'
+
+/**
+ * Surface keys stored by earlier releases.
+ *
+ * They are no longer `SurfaceType` members, so both `@/services/storage` and the
+ * form normalize them through `normalizeSurface()`: `'tarmac'` → `'dry_asphalt'`,
+ * `'gravel'` → `'gravel_light'`, `'roots'` → `'mtb_trail'` and `'snow_sand'` →
+ * `'mud_snow_sand'`. Each target carries the same (or the closest) physics
+ * multiplier, so a saved bike keeps its pressures.
+ */
+const LEGACY_SURFACE_ALIASES: Readonly<Record<string, SurfaceType>> = {
+  tarmac: 'dry_asphalt',
+  gravel: 'gravel_light',
+  roots: 'mtb_trail',
+  snow_sand: 'mud_snow_sand',
+}
+
+/**
+ * Maps a raw (possibly legacy) surface key to a canonical `SurfaceType`.
+ *
+ * Returns `null` for anything unknown, which lets the storage layer fall back to
+ * the discipline default instead of dropping the whole profile.
+ */
+export function normalizeSurface(value: unknown): SurfaceType | null {
+  if (typeof value !== 'string') {
+    return null
+  }
+  const known = SURFACE_TYPE_OPTIONS.find((option) => option.value === value)
+  if (known !== undefined) {
+    return known.value
+  }
+  return LEGACY_SURFACE_ALIASES[value] ?? null
+}
+
+/**
+ * Surface a discipline is normally ridden on before the rider picks one.
+ *
+ * A gravel bike spends its time on light gravel/dirt, a cyclocross race is a mud
+ * race (so the discipline's 33–35 mm casing starts on `'mud_snow_sand'`), the
+ * four MTB presets ride trail and roots, and a fat bike exists for snow and sand.
+ * Everything else is a tarmac-first discipline.
+ */
+export function getDefaultSurfaceType(bikeType: BikeType): SurfaceType {
+  switch (bikeType) {
+    case 'gravel':
+      return 'gravel_light'
+    case 'cyclocross':
+      return 'mud_snow_sand'
+    case 'mtb_xc':
+    case 'mtb_trail':
+    case 'mtb_enduro':
+    case 'mtb_dh':
+      return 'mtb_trail'
+    case 'dirt':
+      return 'gravel_light'
+    case 'fat':
+      return 'mud_snow_sand'
+    default:
+      return DEFAULT_SURFACE_TYPE
+  }
+}
+
+/**
+ * Effective surface of a setup: a valid (or legacy) stored value wins, otherwise
+ * the discipline default applies — the same defensive rule the other optional
+ * fields follow.
+ */
+export function resolveSurfaceType(value: unknown, bikeType: BikeType): SurfaceType {
+  return normalizeSurface(value) ?? getDefaultSurfaceType(bikeType)
+}
 
 /** Select option for a tube type (inner tube, tubeless, tubeless + insert). */
 export const TUBE_TYPE_OPTIONS: { value: TubeType; label: string }[] = [
@@ -620,7 +696,7 @@ const FOLDING_TIRE_WIDTH_BY_DIAMETER: Partial<Record<WheelDiameter, number>> = {
 export const DEFAULT_INPUT: CalculationInput = {
   riderWeightKg: 75,
   gearWeightKg: 0,
-  surface: 'dry_asphalt',
+  surface: DEFAULT_SURFACE_TYPE,
   luggageDistribution: getDefaultLuggageDistribution('road'),
   ...DEFAULT_PRO_SETTINGS,
   bike: {

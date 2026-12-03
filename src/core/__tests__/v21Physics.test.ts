@@ -5,6 +5,7 @@ import {
   calculateTirePressure,
   disciplineImpactFactor,
   referenceRimWidthMm,
+  surfaceMultiplier,
 } from '@/core/calculator'
 import type {
   BikeType,
@@ -24,8 +25,10 @@ import type {
  *
  *   1. the landing-impact multiplier is exactly `1` for every rolling discipline
  *      and sits in the calibrated 1.28–1.35 band for the three jump disciplines,
- *   2. `cobbles` and `roots` are width-dependent — a narrow casing is run softer
- *      than a wide one on the same rough surface, smoothly and monotonically,
+ *   2. `cobbles`, `mtb_trail` and `mud_snow_sand` are width-dependent — a road
+ *      casing keeps its pressure on worn pavement, a wide gravel casing is run
+ *      much softer on real pavé, and a cyclocross casing gives away the most in
+ *      mud — smoothly and monotonically within each branch,
  *   3. `referenceRimWidthMm` blends the ETRTO power law into the floatation line
  *      over 55–70 mm, so neither its value nor its derivative jumps there,
  *   4. a wider casing never asks for more pressure on tarmac: the pressure is
@@ -89,7 +92,7 @@ function run(
   })
 }
 
-/** Pressure on a surface divided by the tarmac pressure of the very same wheel. */
+/** Pressure on a surface divided by the dry-asphalt pressure of the very same wheel. */
 function surfaceRatio(
   surface: SurfaceType,
   spec: WheelSpec,
@@ -97,8 +100,8 @@ function surfaceRatio(
   riderWeightKg = 90,
 ): number {
   const onSurface = run(bikeType, surface, spec, riderWeightKg).front.bar
-  const onTarmac = run(bikeType, 'tarmac', spec, riderWeightKg).front.bar
-  return onSurface / onTarmac
+  const onAsphalt = run(bikeType, 'dry_asphalt', spec, riderWeightKg).front.bar
+  return onSurface / onAsphalt
 }
 
 
@@ -126,13 +129,13 @@ describe('v2.1 Step 16: discipline landing-impact factor', () => {
   test('the impact factor is the only pressure difference of an identical wheel', () => {
     // 20" / 44 mm casing — the wheel of the `bmx_race_80` benchmark.
     const spec = wheel(44, 24, '20')
-    const road = run('road', 'tarmac', spec, 80)
-    const bmx = run('bmx_race', 'tarmac', spec, 80)
+    const road = run('road', 'dry_asphalt', spec, 80)
+    const bmx = run('bmx_race', 'dry_asphalt', spec, 80)
 
     // road / touring / cargo share the 0.475 front share, so their identical
     // wheels must calculate identical pressures — no sneak-in discipline factor.
-    const touring = run('touring', 'tarmac', spec, 80)
-    const cargo = run('cargo', 'tarmac', spec, 80)
+    const touring = run('touring', 'dry_asphalt', spec, 80)
+    const cargo = run('cargo', 'dry_asphalt', spec, 80)
     assert.deepEqual(touring, road, 'a touring frame must not multiply the pressure')
     assert.deepEqual(cargo, road, 'a cargo frame must not multiply the pressure')
 
@@ -151,37 +154,63 @@ describe('v2.1 Step 16: discipline landing-impact factor', () => {
   })
 })
 
-describe('v2.1 Step 16: width-dependent cobbles & roots', () => {
-  test('cobblestones relieve a narrow road casing and keep a wide casing firm', () => {
+describe('v2.1 Step 16: width-dependent cobbles, trail & mud', () => {
+  test('cobblestones hold a road casing near its pressure and relieve a wide gravel one', () => {
     const narrow = surfaceRatio('cobbles', wheel(25, 19), 'city', 110)
     const rising = surfaceRatio('cobbles', wheel(29, 19), 'city', 110)
     const plateau = surfaceRatio('cobbles', wheel(34, 19), 'city', 110)
-    const wide = surfaceRatio('cobbles', wheel(55, 25), 'mtb_trail', 110)
+    const wide = surfaceRatio('cobbles', wheel(45, 25), 'gravel', 110)
 
-    // 0.84 at a 25 mm casing, rising to the 0.98 tarmac plateau by 34 mm.
+    // 0.84 at a 25 mm casing, the worn-pavement plateau by 34 mm, and then the
+    // true-pavé branch: a wide gravel casing is run markedly softer.
     assert.ok(narrow >= 0.82 && narrow <= 0.87, `a 25 mm casing runs ~0.84× tarmac, got ${narrow}`)
     assert.ok(rising > narrow, `a 29 mm casing is already recovering: ${narrow} → ${rising}`)
-    assert.ok(plateau >= 0.95 && plateau <= 1, `a 34 mm casing is back on tarmac, got ${plateau}`)
-    // A ~2.6 bar wide-casing target only resolves to one 0.1 bar step (~4 %), so the
-    // wide band is the resolution of the engine output, not a wider tolerance.
-    assert.ok(wide >= 0.95 && wide <= 1.01, `a 55 mm casing keeps its tarmac pressure, got ${wide}`)
-    assert.ok(wide - narrow >= 0.08, `the width relief is the point: ${narrow} → ${wide}`)
+    assert.ok(plateau >= 0.93 && plateau <= 0.99, `a 34 mm casing sits on the 0.96 plateau, got ${plateau}`)
+    // A ~1.7 bar wide-casing target only resolves to one 0.1 bar step (~6 %), so
+    // the wide band is the resolution of the engine output, not a wider tolerance.
+    assert.ok(wide >= 0.74 && wide <= 0.82, `a 45 mm casing runs ~0.78× tarmac, got ${wide}`)
+    assert.ok(wide < plateau - 0.1, `the wide-casing relief is the point: ${plateau} → ${wide}`)
+
+    // The multiplier itself never reaches the dry-tarmac one on a wide casing.
+    for (let widthMm = 34; widthMm <= 135; widthMm += 0.5) {
+      const coefficient = surfaceMultiplier('cobbles', widthMm)
+      assert.ok(
+        coefficient <= 0.96 + 1e-9,
+        `${widthMm} mm cobbles multiplier must stay at or below 0.96, got ${coefficient}`,
+      )
+    }
   })
 
-  test('roots relieve a narrow casing further and taper to the wide-casing plateau', () => {
-    const narrow = surfaceRatio('roots', wheel(25, 19), 'mtb_trail', 110)
-    const rising = surfaceRatio('roots', wheel(40, 19), 'mtb_trail', 110)
-    const wide = surfaceRatio('roots', wheel(57, 28), 'mtb_xc', 110)
+  test('trail / roots relieve a narrow casing and taper to the wide-casing plateau', () => {
+    const narrow = surfaceRatio('mtb_trail', wheel(25, 19), 'mtb_trail', 110)
+    const rising = surfaceRatio('mtb_trail', wheel(40, 19), 'mtb_trail', 110)
+    const wide = surfaceRatio('mtb_trail', wheel(57, 28), 'mtb_xc', 110)
 
     assert.ok(narrow >= 0.74 && narrow <= 0.79, `a 25 mm casing runs ~0.76× tarmac, got ${narrow}`)
     assert.ok(rising >= 0.81 && rising <= 0.85, `a 40 mm casing is mid-transition, got ${rising}`)
     assert.ok(wide >= 0.84 && wide <= 0.9, `a 57 mm casing keeps ~0.86× tarmac, got ${wide}`)
     assert.ok(narrow < rising, 'a wide casing hits a root less hard than a narrow one')
-    assert.ok(wide > narrow + 0.05, `the roots relief must be width-dependent: ${narrow} → ${wide}`)
+    assert.ok(wide > narrow + 0.05, `the trail relief must be width-dependent: ${narrow} → ${wide}`)
+  })
+
+  test('mud relieves a narrow cyclocross casing far more than a floatation tire', () => {
+    const cyclocross = surfaceRatio('mud_snow_sand', wheel(33, 19), 'cyclocross', 75)
+    const gravel = surfaceRatio('mud_snow_sand', wheel(45, 25), 'gravel', 75)
+    const floatation = surfaceRatio('mud_snow_sand', wheel(114, 80, '26'), 'fat', 90)
+
+    assert.ok(
+      cyclocross >= 0.48 && cyclocross <= 0.56,
+      `a 33 mm casing runs ~0.52× tarmac, got ${cyclocross}`,
+    )
+    assert.ok(gravel > cyclocross, `a wider casing keeps more pressure: ${cyclocross} → ${gravel}`)
+    assert.ok(
+      floatation >= 0.6 && floatation <= 0.7,
+      `a floatation casing keeps ~0.65× tarmac, got ${floatation}`,
+    )
   })
 
   test('the relief is spread over the transition and saturates smoothly', () => {
-    // Cobblestones: three well-separated points of the 25 → 34 mm curve, at
+    // Cobblestones: three well-separated points of the 25 → 34 mm rise, at
     // pressures high enough (6.6 → 4.9 bar) for the 0.1 bar output step to be
     // smaller than the difference between them.
     const cobbles = [25, 29, 34].map((widthMm) =>
@@ -194,12 +223,35 @@ describe('v2.1 Step 16: width-dependent cobbles & roots', () => {
       )
     }
 
-    // Roots: the narrow anchor and the mid-transition point once the casing can
-    // bridge a root, i.e. the two ends the curve has to separate.
-    const rootsNarrow = surfaceRatio('roots', wheel(25, 19), 'mtb_trail', 110)
-    const rootsMid = surfaceRatio('roots', wheel(40, 19), 'mtb_trail', 110)
-    assert.ok(rootsMid > rootsNarrow, `roots must rise with the air chamber: ${rootsNarrow} → ${rootsMid}`)
-    assert.ok(rootsMid - rootsNarrow >= 0.03, 'the transition carries a visible relief')
+    // Trail / roots: the narrow anchor and the mid-transition point once the
+    // casing can bridge a root, i.e. the two ends the curve has to separate.
+    const trailNarrow = surfaceRatio('mtb_trail', wheel(25, 19), 'mtb_trail', 110)
+    const trailMid = surfaceRatio('mtb_trail', wheel(40, 19), 'mtb_trail', 110)
+    assert.ok(
+      trailMid > trailNarrow,
+      `trail must rise with the air chamber: ${trailNarrow} → ${trailMid}`,
+    )
+    assert.ok(trailMid - trailNarrow >= 0.03, 'the transition carries a visible relief')
+
+    // Above 34 mm the cobblestone curve turns around and falls smoothly to the
+    // 0.78 plateau of a wide gravel / MTB casing.
+    let previous = surfaceMultiplier('cobbles', 34)
+    for (let widthMm = 34.5; widthMm <= 60; widthMm += 0.5) {
+      const current = surfaceMultiplier('cobbles', widthMm)
+      assert.ok(
+        current <= previous + 1e-9,
+        `the wide-casing cobbles branch must not rise at ${widthMm} mm`,
+      )
+      previous = current
+    }
+    assert.ok(
+      Math.abs(surfaceMultiplier('cobbles', 45) - 0.78) < 1e-9,
+      'a 45 mm casing sits on the 0.78 wide-casing plateau',
+    )
+    assert.ok(
+      Math.abs(surfaceMultiplier('cobbles', 80) - 0.78) < 1e-9,
+      'the plateau holds for even wider casings',
+    )
   })
 })
 
@@ -271,10 +323,10 @@ describe('v2.1 Step 17: strict width monotonicity', () => {
     for (const tubeType of ['tubeless', 'tubes'] as const) {
       const violations: string[] = []
       let previousWidthMm = SWEEP_START_MM
-      let previousBar = run('road', 'tarmac', sweepWheel(previousWidthMm, tubeType)).front.bar
+      let previousBar = run('road', 'dry_asphalt', sweepWheel(previousWidthMm, tubeType)).front.bar
 
       for (let widthMm = SWEEP_START_MM + SWEEP_STEP_MM; widthMm <= SWEEP_END_MM; widthMm += SWEEP_STEP_MM) {
-        const currentBar = run('road', 'tarmac', sweepWheel(widthMm, tubeType)).front.bar
+        const currentBar = run('road', 'dry_asphalt', sweepWheel(widthMm, tubeType)).front.bar
         if (currentBar > previousBar) {
           violations.push(`${previousWidthMm} mm ${previousBar} bar → ${widthMm} mm ${currentBar} bar`)
         }
@@ -289,9 +341,9 @@ describe('v2.1 Step 17: strict width monotonicity', () => {
   test('the tubeless bell still separates a narrow from a wide casing', () => {
     // Monotonicity alone would also be satisfied by a flat curve: the sweep has to
     // keep the 18 → 135 mm relief the bell-shaped discount exists for.
-    const narrow = run('road', 'tarmac', sweepWheel(25, 'tubeless')).front.bar
-    const gravel = run('road', 'tarmac', sweepWheel(45, 'tubeless')).front.bar
-    const wide = run('road', 'tarmac', sweepWheel(120, 'tubeless')).front.bar
+    const narrow = run('road', 'dry_asphalt', sweepWheel(25, 'tubeless')).front.bar
+    const gravel = run('road', 'dry_asphalt', sweepWheel(45, 'tubeless')).front.bar
+    const wide = run('road', 'dry_asphalt', sweepWheel(120, 'tubeless')).front.bar
 
     assert.ok(narrow > gravel, `a 45 mm casing must run softer than a 25 mm one: ${narrow} → ${gravel}`)
     assert.ok(gravel > wide, `a 120 mm casing must run softer than a 45 mm one: ${gravel} → ${wide}`)

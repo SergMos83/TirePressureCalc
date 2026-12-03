@@ -184,7 +184,7 @@ describe('v2.0 physics engine stress matrix', () => {
 
   // 3. Charles's Law: the riding target is temperature-independent, the advice is not.
   test('3. Temperature compensation (inflation 20 °C, ride −5 °C vs +25 °C)', () => {
-    const setup = { bikeType: 'gravel', riderWeightKg: 100, surface: 'gravel' } as const
+    const setup = { bikeType: 'gravel', riderWeightKg: 100, surface: 'gravel_light' } as const
     const cold = runAndCheck({ ...setup, inflationTempC: 20, ridingTempC: -5 })
     const warm = runAndCheck({ ...setup, inflationTempC: 20, ridingTempC: 25 })
 
@@ -278,7 +278,7 @@ describe('v2.0 physics engine stress matrix', () => {
       runAndCheck({
         bikeType: 'gravel',
         riderWeightKg,
-        surface: 'gravel',
+        surface: 'gravel_light',
         wheel: { tireWidthMm: 45 },
       }),
     )
@@ -321,7 +321,7 @@ describe('v2.0 physics engine stress matrix', () => {
     const setup: StressSetup = {
       bikeType: 'fat',
       riderWeightKg: 110,
-      surface: 'snow_sand',
+      surface: 'mud_snow_sand',
       wheel: { tireWidthMm: 120 },
     }
     const result = runAndCheck(setup)
@@ -375,14 +375,14 @@ describe('v2.0 physics engine stress matrix', () => {
     const cold = runAndCheck({
       bikeType: 'gravel',
       riderWeightKg: 75,
-      surface: 'gravel',
+      surface: 'gravel_light',
       inflationTempC: 20,
       ridingTempC: -30,
     })
     const clampedCold = runAndCheck({
       bikeType: 'gravel',
       riderWeightKg: 75,
-      surface: 'gravel',
+      surface: 'gravel_light',
       inflationTempC: 20,
       ridingTempC: TEMPERATURE_MIN_C - 40,
     })
@@ -403,7 +403,7 @@ describe('v2.0 physics engine stress matrix', () => {
       runAndCheck({
         bikeType: 'gravel',
         riderWeightKg: 75,
-        surface: 'gravel',
+        surface: 'gravel_light',
         inflationTempC: 20,
         ridingTempC: TEMPERATURE_MIN_C,
       }),
@@ -416,7 +416,7 @@ describe('v2.0 physics engine stress matrix', () => {
     const hot = runAndCheck({
       bikeType: 'gravel',
       riderWeightKg: 75,
-      surface: 'gravel',
+      surface: 'gravel_light',
       inflationTempC: 20,
       ridingTempC: 40,
     })
@@ -434,14 +434,14 @@ describe('v2.0 physics engine stress matrix', () => {
       runAndCheck({
         bikeType: 'gravel',
         riderWeightKg: 75,
-        surface: 'gravel',
+        surface: 'gravel_light',
         inflationTempC: 20,
         ridingTempC: TEMPERATURE_MAX_C + 50,
       }),
       runAndCheck({
         bikeType: 'gravel',
         riderWeightKg: 75,
-        surface: 'gravel',
+        surface: 'gravel_light',
         inflationTempC: 20,
         ridingTempC: TEMPERATURE_MAX_C,
       }),
@@ -465,7 +465,7 @@ describe('v2.0 physics engine stress matrix', () => {
       casingType: 'standard',
     }
     const runDiscipline = (bikeType: BikeType): PressureResult =>
-      runAndCheck({ bikeType, riderWeightKg: 85, surface: 'gravel', wheel })
+      runAndCheck({ bikeType, riderWeightKg: 85, surface: 'gravel_light', wheel })
 
     // Disciplines that share the same rider posture calculate the identical wheel:
     // a touring or cargo frame adds nothing of its own.
@@ -479,7 +479,7 @@ describe('v2.0 physics engine stress matrix', () => {
     const xc = runAndCheck({
       bikeType: 'mtb_xc',
       riderWeightKg: 85,
-      surface: 'gravel',
+      surface: 'gravel_light',
       wheel,
       mtbSuspension: 'hardtail',
     })

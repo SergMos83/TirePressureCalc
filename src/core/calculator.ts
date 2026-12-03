@@ -78,9 +78,11 @@ import type {
  *   6. surface, rim material, casing TPI and ride priority multipliers
  *      (`comfort` 0.93×, `balance` 1.00×, `speed` 1.07×); `speed` additionally
  *      drops the carbon-rim comfort discount on dry tarmac, because a stiff
- *      carbon wheel needs its full pressure there. Cobblestones and roots are
- *      width-dependent (a narrow casing absorbs the vibration, a wide one keeps
- *      its tarmac pressure), and the jump disciplines (`bmx_race`, `bmx_park`,
+ *      carbon wheel needs its full pressure there. Cobblestones, trail/roots and
+ *      mud/snow/sand are width-dependent (`SURFACE_WIDTH_CURVES`): a road casing
+ *      keeps its pressure on worn pavement, while a wide gravel casing on real
+ *      pavé is ridden markedly softer — and no surface may ever ask for more
+ *      pressure than dry tarmac. The jump disciplines (`bmx_race`, `bmx_park`,
  *      `dirt`) add their landing-impact multiplier
  *   7. hard limits applied *after* every multiplier, so no priority can leave the
  *      safe window: an upper bound that is the lowest of the 9 bar engine
@@ -605,104 +607,177 @@ const LUGGAGE_DISTRIBUTION_SPLITS: Record<LuggageDistribution, AxleDistribution>
 }
 
 /**
- * Flat surface multipliers — the baseline of every surface that is not
- * width-dependent.
+ * Flat surface multipliers — the baseline of every surface whose multiplier does
+ * not depend on the air-chamber width.
  *
- * `cobbles` and `roots` are the wide-casing end of their own transition
- * (`SURFACE_WIDTH_TRANSITIONS`): a 32 mm+ casing keeps that value on worn
- * pavement and a 48 mm+ one on roots, while narrower casings give away pressure.
+ * The three width-dependent surfaces (`cobbles`, `mtb_trail`, `mud_snow_sand`)
+ * are listed here with the value of their **wide-casing plateau**, which
+ * `SURFACE_WIDTH_CURVES` reaches at the top of the width range: a narrow casing
+ * gives away more pressure than these numbers.
  */
 const SURFACE_COEFFICIENTS: Record<SurfaceType, number> = {
   dry_asphalt: 1,
   // Wet tarmac loses grip, not air volume: a wide, low-pressure casing only
   // gives away a few percent, so the adjustment is a realistic −3 %.
   wet_asphalt: 0.97,
-  gravel: 0.85,
+  // True cobblestones (pavé) on a wide casing: the rider drops the pressure for
+  // grip and comfort, so a 45 mm+ casing runs at 78 % of its tarmac pressure.
+  // The 25–34 mm window of the curve below is the published worn-pavement one.
+  cobbles: 0.78,
+  // Light gravel / dirt: the merge point of the old `gravel` (0.85) and
+  // `gravel_light` (0.90) coefficients.
+  gravel_light: 0.88,
+  gravel_rough: 0.82,
   // Dry trail / roots on a wide casing: it deflects around a root instead of
   // slamming into it, so it keeps most of its tarmac pressure.
-  roots: 0.86,
-  tarmac: 1,
-  // The SRAM AXS endurance chart asks essentially the same pressure on worn /
-  // coarse pavement as on smooth tarmac (−2 %) once the casing is wide enough to
-  // bridge the stones: the casing works just as hard, the rider simply slows
-  // down. Narrow casings are handled by the width transition below. That 0.98
-  // plateau is calibrated against SRAM's *worn pavement* data, not true Belgium
-  // pavé (see `SURFACE_WIDTH_TRANSITIONS`).
-  cobbles: 0.98,
-  gravel_light: 0.9,
-  gravel_rough: 0.82,
-  // Rough MTB terrain: a wide, stiff casing absorbs the impacts itself, so it
-  // keeps 82 % of the tarmac pressure instead of collapsing like a road tire.
-  mtb_trail: 0.82,
-  // Snow and sand need maximum floatation, otherwise the tire digs in.
-  snow_sand: 0.65,
+  mtb_trail: 0.86,
+  // Snow, sand and mud need maximum floatation, otherwise the tire digs in.
+  mud_snow_sand: 0.65,
+}
+
+/** Dry, smooth tarmac — the reference multiplier no surface may exceed. */
+const TARMAC_MULTIPLIER = SURFACE_COEFFICIENTS.dry_asphalt
+
+/**
+ * Air-chamber width from which the cobblestone multiplier is hard-capped, in mm.
+ *
+ * Above a ~34 mm casing the cobblestone multiplier must never come close to the
+ * dry-tarmac one any more: a wide casing is exactly the case where the rider
+ * lowers the pressure instead of keeping it.
+ */
+const COBBLES_WIDE_WIDTH_MM = 34
+
+/** Hard ceiling of the cobblestone multiplier on a wide casing (≥ 34 mm). */
+const COBBLES_WIDE_COEFFICIENT_CAP = 0.96
+
+/**
+ * One anchor of a surface width curve: air-chamber width (mm) and the multiplier
+ * the surface asks for at that width.
+ */
+interface SurfaceWidthAnchor {
+  readonly widthMm: number
+  readonly coefficient: number
 }
 
 /**
- * Width transition of a surface: two anchors of `W_eff` and the multiplier the
- * surface asks for at each of them.
+ * Width curves of the surfaces whose punishment depends on the air chamber.
  *
- * A narrow casing has no air volume to absorb the high-frequency punishment of
- * cobblestones or the sharp edge of a root, so it is deliberately run softer —
- * that is what a Paris–Roubaix setup does. A wide casing already bridges the
- * stones / deflects around the root at its tarmac pressure, so its multiplier
- * approaches the flat coefficient. `smoothstep` keeps the whole curve C¹, so no
- * width boundary produces a pressure step.
+ * A narrow casing has no air volume to absorb the punishment of a rough surface,
+ * so a road rider runs it softer — that is what a Paris–Roubaix setup does. What
+ * happens once the casing gets wide depends on the surface:
+ *
+ *   - `cobbles` — the 25 → 34 mm window is the published *worn / patched
+ *     pavement* one (the SRAM AXS endurance and Frank Berto city charts ask
+ *     essentially the tarmac pressure there), and above 34 mm the curve turns
+ *     around: true pavé is ridden at a much lower pressure on a 40 mm+ casing
+ *     (the rider wants grip and comfort, not a firm casing), down to 78 % of the
+ *     tarmac target from 45 mm on. `COBBLES_WIDE_COEFFICIENT_CAP` hard-caps that
+ *     branch at 0.96, so no future re-calibration can put a wide casing back on
+ *     its tarmac pressure on cobblestones
+ *   - `mtb_trail` — 25 → 48 mm relief rising to the 86 % plateau: a wide MTB
+ *     casing deflects around a root instead of slamming into it
+ *   - `mud_snow_sand` — a narrow casing gives away much more (52 % at 33 mm: mud
+ *     is ridden almost at the rim on a cyclocross tubular) while a floatation
+ *     casing keeps the 65 % its manufacturer designs for snow and sand
+ *
+ * Every segment is a `smoothstep`, so the curves are C¹ and no width boundary
+ * produces a pressure step. Below the first anchor and above the last one the
+ * curve is flat.
  */
-interface SurfaceWidthTransition {
-  /** Width at and below which the narrow multiplier applies, in mm. */
-  readonly narrowWidthMm: number
-  readonly narrowCoefficient: number
-  /** Width at and above which the flat `SURFACE_COEFFICIENTS` value applies. */
-  readonly wideWidthMm: number
-  readonly wideCoefficient: number
-}
-
-/**
- * Per-surface width transitions of the rough surfaces.
- *
- * `roots` spans the whole 25 → 48 mm range the review asked for: nothing in the
- * verified dataset pins the mid-width range, and both MTB charts (57 / 61 mm) sit
- * past the plateau, so the roots curve can be as wide as the physics suggests.
- *
- * `cobbles` saturates at 34 mm instead of 48 mm, because the two verified
- * cobblestone charts are exactly this window: the SRAM AXS endurance case asks
- * ~98 % of its tarmac pressure on a 32 mm casing and the Frank Berto city case
- * the same on a 38 mm one. That 0.98-at-34-mm plateau is calibrated against
- * SRAM's *worn pavement* data — coarse, patched tarmac — rather than true
- * Belgium pavé (a Paris–Roubaix cobble sector is not in the verified dataset),
- * so it deliberately stops at the −2 % the chart shows instead of pretending to
- * model stone-by-stone punishment. The relief is a narrow-casing effect — 25 mm
- * road casings at 0.84 taper up to the plateau as soon as the casing can bridge
- * the stones itself — so the measured values, not an arbitrary hand-off width,
- * define the plateau.
- */
-const SURFACE_WIDTH_TRANSITIONS: Partial<Record<SurfaceType, SurfaceWidthTransition>> = {
-  cobbles: { narrowWidthMm: 25, narrowCoefficient: 0.84, wideWidthMm: 34, wideCoefficient: 0.98 },
-  roots: { narrowWidthMm: 25, narrowCoefficient: 0.76, wideWidthMm: 48, wideCoefficient: 0.86 },
+const SURFACE_WIDTH_CURVES: Partial<Record<SurfaceType, readonly SurfaceWidthAnchor[]>> = {
+  cobbles: [
+    { widthMm: 25, coefficient: 0.84 },
+    { widthMm: 34, coefficient: 0.96 },
+    // A wide gravel / MTB casing on real pavé runs markedly softer.
+    { widthMm: 45, coefficient: 0.78 },
+  ],
+  mtb_trail: [
+    { widthMm: 25, coefficient: 0.76 },
+    { widthMm: 48, coefficient: 0.86 },
+  ],
+  mud_snow_sand: [
+    { widthMm: 33, coefficient: 0.52 },
+    { widthMm: 65, coefficient: 0.65 },
+  ],
 }
 
 /**
  * Surface multiplier of an effective air-chamber width.
  *
- * @example surfaceCoefficient('cobbles', 26) // 0.84 (narrow road casing)
- * @example surfaceCoefficient('cobbles', 40) // 0.98 (plateau)
- * @example surfaceCoefficient('roots', 25) // 0.76
- * @example surfaceCoefficient('gravel', 40) // 0.85 (flat surface)
+ * Width-dependent surfaces follow their `SURFACE_WIDTH_CURVES` curve, everything
+ * else takes the flat `SURFACE_COEFFICIENTS` value. Whatever the surface, the
+ * result never exceeds the dry-tarmac multiplier (1.00), so no surface can ever
+ * ask for more pressure than smooth dry asphalt — and on a wide casing (≥ 34 mm)
+ * cobblestones are additionally capped at `COBBLES_WIDE_COEFFICIENT_CAP`.
+ *
+ * @example surfaceMultiplier('cobbles', 26) // 0.84 (narrow road casing)
+ * @example surfaceMultiplier('cobbles', 34) // 0.96 (worn-pavement plateau)
+ * @example surfaceMultiplier('cobbles', 45) // 0.78 (wide gravel casing on pavé)
+ * @example surfaceMultiplier('mtb_trail', 25) // 0.76
+ * @example surfaceMultiplier('gravel_rough', 40) // 0.82 (flat surface)
  */
-function surfaceCoefficient(surface: SurfaceType, effectiveWidthMm: number): number {
-  const transition = SURFACE_WIDTH_TRANSITIONS[surface]
-  if (transition === undefined) {
-    return pickCoefficient(SURFACE_COEFFICIENTS, surface)
+export function surfaceMultiplier(surface: SurfaceType, effectiveWidthMm: number): number {
+  const curve = SURFACE_WIDTH_CURVES[surface]
+  const coefficient =
+    curve === undefined
+      ? pickCoefficient(SURFACE_COEFFICIENTS, surface)
+      : interpolateSurfaceCurve(curve, effectiveWidthMm)
+  return Math.min(capSurfaceMultiplier(surface, effectiveWidthMm, coefficient), TARMAC_MULTIPLIER)
+}
+
+/**
+ * Piecewise smoothstep interpolation of a surface width curve.
+ *
+ * Below the first anchor and above the last one the curve is flat, so the relief
+ * of a 20 mm casing is never extrapolated past its calibrated end.
+ */
+function interpolateSurfaceCurve(
+  anchors: readonly SurfaceWidthAnchor[],
+  effectiveWidthMm: number,
+): number {
+  const first = anchors[0]
+  const lastIndex = anchors.length - 1
+  const last = anchors[lastIndex]
+  if (effectiveWidthMm <= first.widthMm) {
+    return first.coefficient
   }
-  const progress = smoothstep(
-    (effectiveWidthMm - transition.narrowWidthMm) /
-      (transition.wideWidthMm - transition.narrowWidthMm),
-  )
-  return (
-    transition.narrowCoefficient +
-    (transition.wideCoefficient - transition.narrowCoefficient) * progress
-  )
+  if (effectiveWidthMm >= last.widthMm) {
+    return last.coefficient
+  }
+
+  for (let index = 1; index <= lastIndex; index += 1) {
+    const upper = anchors[index]
+    if (effectiveWidthMm > upper.widthMm) {
+      continue
+    }
+    const lower = anchors[index - 1]
+    const span = upper.widthMm - lower.widthMm
+    if (span <= 0) {
+      return upper.coefficient
+    }
+    const progress = smoothstep((effectiveWidthMm - lower.widthMm) / span)
+    return lower.coefficient + (upper.coefficient - lower.coefficient) * progress
+  }
+
+  return last.coefficient
+}
+
+/**
+ * Hard ceiling of the cobblestone multiplier on a wide casing.
+ *
+ * The multiplier of a ≥ 34 mm casing must never come close to the tarmac one, so
+ * even a re-tuned `cobbles` curve is capped at 0.96 from that width on: gravel
+ * tires on cobblestones stay clearly softer than on dry asphalt.
+ */
+function capSurfaceMultiplier(
+  surface: SurfaceType,
+  effectiveWidthMm: number,
+  coefficient: number,
+): number {
+  if (surface !== 'cobbles' || effectiveWidthMm < COBBLES_WIDE_WIDTH_MM) {
+    return coefficient
+  }
+  return Math.min(coefficient, COBBLES_WIDE_COEFFICIENT_CAP)
 }
 
 /**
@@ -766,12 +841,12 @@ const RIDE_PRIORITY_COEFFICIENTS: Record<RidePriority, number> = {
 }
 
 /**
- * Dry, firm tarmac: the surfaces where a `'speed'` setup keeps full pressure.
+ * Dry, firm tarmac: the surface where a `'speed'` setup keeps full pressure.
  *
- * Smooth tarmac and dry asphalt are ridden at the same speeds and both reward a
- * stiff casing, so `speed` skips the carbon-rim comfort discount there.
+ * Smooth dry asphalt is the only surface ridden at full pressure, so `speed`
+ * skips the carbon-rim comfort discount there.
  */
-const DRY_TARMAC_SURFACES: readonly SurfaceType[] = ['tarmac', 'dry_asphalt']
+const DRY_TARMAC_SURFACES: readonly SurfaceType[] = ['dry_asphalt']
 
 /**
  * Hermite smoothstep of a clamped 0…1 progress: S-curve without corners.
@@ -1030,7 +1105,7 @@ function calculateWheelModel(
     contactPatchBar *
     wheelDiameterFactor(spec.diameter, effectiveWidthMm) *
     tubeTypeCoefficient(spec.tubeType, effectiveWidthMm) *
-    surfaceCoefficient(context.surface, effectiveWidthMm) *
+    surfaceMultiplier(context.surface, effectiveWidthMm) *
     // Landing impact of the jump disciplines; `1` for everything else.
     context.impactFactor *
     rimMaterialFactor(spec.rimMaterial, context) *

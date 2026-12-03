@@ -122,11 +122,17 @@ export interface ReferenceBenchmarkCase {
  * the BMX and cargo class ratings), ordered road → gravel → bikepacking → MTB →
  * floatation → city → BMX → cargo.
  *
- * Surfaces are mapped onto the closest `SurfaceType` of the engine:
- * smooth pavement → `'tarmac'`, rough/worn pavement and mixed city pavement →
- * `'cobbles'`, hardpack gravel → `'gravel_light'`, loose gravel →
- * `'gravel_rough'`, plain gravel → `'gravel'`, dry trail/roots and rocky trail →
- * `'roots'`, rough trail → `'mtb_trail'`, soft snow/sand → `'snow_sand'`.
+ * Surfaces are mapped onto the seven canonical `SurfaceType` values of the
+ * engine: smooth pavement and worn/patched pavement → `'dry_asphalt'`, mixed
+ * city pavement → `'wet_asphalt'` (the charts quote ~97 % of the tarmac
+ * pressure there), hardpack gravel → `'gravel_light'`, loose gravel →
+ * `'gravel_rough'`, plain gravel and dirt → `'gravel_light'`, dry trail/roots and
+ * rocky trail → `'mtb_trail'`, soft snow/sand → `'mud_snow_sand'`.
+ *
+ * True cobblestones (`'cobbles'`) deliberately have no chart of their own: no
+ * Paris–Roubaix cobble sector is part of the verified dataset, and the charts
+ * that used to be mapped there measure *worn pavement*, which is why they are
+ * now pinned to the tarmac-like surfaces whose pressure they actually publish.
  *
  * Two cases carry cargo (`gearWeightKg`): `bikepack_105` (bikepacking split) and
  * `cargo_loaded_140` (front + rear racks), while every other chart quotes an
@@ -140,7 +146,7 @@ export const REFERENCE_CASES: readonly ReferenceBenchmarkCase[] = [
     systemWeightKg: 75,
     gearWeightKg: 0,
     bikeType: 'road',
-    surface: 'tarmac',
+    surface: 'dry_asphalt',
     wheel: { diameter: '700c', tireWidthMm: 28, tubeType: 'tubeless', rimInnerWidthMm: 21 },
     expectedFrontBar: 4.7,
     expectedRearBar: 5,
@@ -153,7 +159,7 @@ export const REFERENCE_CASES: readonly ReferenceBenchmarkCase[] = [
     systemWeightKg: 55,
     gearWeightKg: 0,
     bikeType: 'road',
-    surface: 'tarmac',
+    surface: 'dry_asphalt',
     wheel: { diameter: '700c', tireWidthMm: 28, tubeType: 'tubeless', rimInnerWidthMm: 21 },
     expectedFrontBar: 3.7,
     expectedRearBar: 4,
@@ -166,7 +172,12 @@ export const REFERENCE_CASES: readonly ReferenceBenchmarkCase[] = [
     systemWeightKg: 85,
     gearWeightKg: 0,
     bikeType: 'road',
-    surface: 'cobbles',
+    // SRAM's endurance chart is measured on worn / patched *pavement*, not on
+    // true pavé: its pressure equals the engine's dry-tarmac one for a 32 mm
+    // casing (that is why `cobbles` used to carry a 0.98 plateau). Now that
+    // `cobbles` models real cobblestones — and runs a wide casing much softer —
+    // the case is mapped onto the tarmac baseline it actually reproduces.
+    surface: 'dry_asphalt',
     wheel: { diameter: '700c', tireWidthMm: 32, tubeType: 'tubeless', rimInnerWidthMm: 23 },
     expectedFrontBar: 4.1,
     expectedRearBar: 4.4,
@@ -179,7 +190,7 @@ export const REFERENCE_CASES: readonly ReferenceBenchmarkCase[] = [
     systemWeightKg: 90,
     gearWeightKg: 0,
     bikeType: 'road',
-    surface: 'tarmac',
+    surface: 'dry_asphalt',
     wheel: { diameter: '700c', tireWidthMm: 28, tubeType: 'tubes', rimInnerWidthMm: 19 },
     expectedFrontBar: 5.3,
     expectedRearBar: 5.7,
@@ -219,7 +230,7 @@ export const REFERENCE_CASES: readonly ReferenceBenchmarkCase[] = [
     gearWeightKg: 12,
     luggageDistribution: 'bikepacking',
     bikeType: 'gravel',
-    surface: 'gravel',
+    surface: 'gravel_light',
     wheel: { diameter: '700c', tireWidthMm: 45, tubeType: 'tubeless', rimInnerWidthMm: 25 },
     expectedFrontBar: 2.3,
     expectedRearBar: 2.7,
@@ -232,7 +243,7 @@ export const REFERENCE_CASES: readonly ReferenceBenchmarkCase[] = [
     systemWeightKg: 78,
     gearWeightKg: 0,
     bikeType: 'mtb_xc',
-    surface: 'roots',
+    surface: 'mtb_trail',
     mtbSuspension: 'hardtail',
     wheel: { diameter: '29', tireWidthMm: 57, tubeType: 'tubeless', rimInnerWidthMm: 28 },
     expectedFrontBar: 1.35,
@@ -246,7 +257,7 @@ export const REFERENCE_CASES: readonly ReferenceBenchmarkCase[] = [
     systemWeightKg: 88,
     gearWeightKg: 0,
     bikeType: 'mtb_trail',
-    surface: 'roots',
+    surface: 'mtb_trail',
     mtbSuspension: 'full_suspension',
     wheel: { diameter: '29', tireWidthMm: 61, tubeType: 'tubeless', rimInnerWidthMm: 30 },
     expectedFrontBar: 1.4,
@@ -279,7 +290,7 @@ export const REFERENCE_CASES: readonly ReferenceBenchmarkCase[] = [
     systemWeightKg: 90,
     gearWeightKg: 0,
     bikeType: 'fat',
-    surface: 'snow_sand',
+    surface: 'mud_snow_sand',
     wheel: { diameter: '26', tireWidthMm: 114, tubeType: 'tubeless', rimInnerWidthMm: 80 },
     expectedFrontBar: 0.42,
     expectedRearBar: 0.48,
@@ -292,7 +303,10 @@ export const REFERENCE_CASES: readonly ReferenceBenchmarkCase[] = [
     systemWeightKg: 95,
     gearWeightKg: 0,
     bikeType: 'city',
-    surface: 'cobbles',
+    // Mixed city pavement is ridden ~3 % below dry tarmac (worn, patchy, often
+    // damp city asphalt) — exactly the `wet_asphalt` multiplier. True pavé is a
+    // different surface now: `cobbles` runs a wide casing much softer.
+    surface: 'wet_asphalt',
     wheel: { diameter: '700c', tireWidthMm: 38, tubeType: 'tubes', rimInnerWidthMm: 19 },
     expectedFrontBar: 3.3,
     expectedRearBar: 3.8,
@@ -305,7 +319,7 @@ export const REFERENCE_CASES: readonly ReferenceBenchmarkCase[] = [
     systemWeightKg: 80,
     gearWeightKg: 0,
     bikeType: 'bmx_race',
-    surface: 'tarmac',
+    surface: 'dry_asphalt',
     wheel: { diameter: '20', tireWidthMm: 44, tubeType: 'tubes', rimInnerWidthMm: 24 },
     expectedFrontBar: 4.6,
     expectedRearBar: 4.9,
@@ -320,12 +334,11 @@ export const REFERENCE_CASES: readonly ReferenceBenchmarkCase[] = [
     gearWeightKg: 50,
     luggageDistribution: 'full_touring',
     bikeType: 'cargo',
-    surface: 'cobbles',
+    // Mixed city pavement of the Wolf Tooth cargo chart: ~3 % below dry tarmac,
+    // i.e. the `wet_asphalt` multiplier (see `city_commute_95`). The heavy-duty
+    // 20" casing rating of 4.5 bar stays a ceiling rather than the target.
+    surface: 'wet_asphalt',
     wheel: { diameter: '20', tireWidthMm: 55, tubeType: 'tubes', rimInnerWidthMm: 25 },
-    // 3.0 / 3.6 bar is what the width-aware cobblestone curve returns here: a
-    // 55 mm casing keeps 98 % of its tarmac pressure on worn pavement (only
-    // casings under ~34 mm get the 0.84 relief), and the heavy-duty 20" casing
-    // rating of 4.5 bar stays a ceiling rather than the target.
     expectedFrontBar: 3,
     expectedRearBar: 3.6,
     toleranceBar: SMALL_WHEEL_TOLERANCE_BAR,
