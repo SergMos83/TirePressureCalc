@@ -32,7 +32,7 @@ import type { BikeType, CalculationInput, MtbSuspension, PressureResult } from '
  *   2. the discipline defaults of `@/core/defaults` plus the state transitions of
  *      `@/core/inputState` (`hardtail` for XC, `full_suspension` for trail /
  *      enduro / DH, manual overrides preserved),
- *   3. the shareable digest and the 12-case calibration benchmark, which has to
+ *   3. the shareable digest and the 14-case calibration benchmark, which has to
  *      stay inside tolerance with the frame types now modelled.
  */
 
@@ -59,6 +59,14 @@ const ALL_BIKE_TYPES: readonly BikeType[] = [
 
 /** Rider mass that lifts the pressures clear of the 1-decimal rounding step. */
 const HEAVY_RIDER_KG = 120
+
+/**
+ * Slack of the benchmark tolerance comparison.
+ *
+ * A delta that is exactly ±`toleranceBar` in decimal (e.g. 1.5 − 1.4 bar against a
+ * ±0.1 bar window) can evaluate slightly above it in binary floating point.
+ */
+const DELTA_EPSILON_BAR = 1e-9
 
 /** One MTB setup: discipline preset plus the frame type under test. */
 interface MtbSetup {
@@ -264,7 +272,7 @@ describe('v2.0 Step 3: MTB hardtail / full-suspension', () => {
     assert.ok(!roadDigest.includes('+5%'), roadDigest)
   })
 
-  test('7. All 12 reference cases stay inside tolerance with the frame types modelled', () => {
+  test('7. All 14 reference cases stay inside tolerance with the frame types modelled', () => {
     const rows = REFERENCE_CASES.map((benchmarkCase) => {
       const input = toCalculationInput(benchmarkCase)
       const result = calculateTirePressure(input)
@@ -293,12 +301,14 @@ describe('v2.0 Step 3: MTB hardtail / full-suspension', () => {
     assert.equal(toCalculationInput(REFERENCE_CASES[0]).mtbSuspension, undefined)
 
     for (const row of rows) {
+      // The deltas are differences of two one-decimal values, so a chart edge that
+      // is exactly ±tolerance can land a bit above it in binary floating point.
       assert.ok(
-        Math.abs(row.frontDelta) <= row.toleranceBar,
+        Math.abs(row.frontDelta) <= row.toleranceBar + DELTA_EPSILON_BAR,
         `${row.id}: front delta ${row.frontDelta.toFixed(2)} bar exceeds ±${row.toleranceBar} bar`,
       )
       assert.ok(
-        Math.abs(row.rearDelta) <= row.toleranceBar,
+        Math.abs(row.rearDelta) <= row.toleranceBar + DELTA_EPSILON_BAR,
         `${row.id}: rear delta ${row.rearDelta.toFixed(2)} bar exceeds ±${row.toleranceBar} bar`,
       )
     }
@@ -306,8 +316,8 @@ describe('v2.0 Step 3: MTB hardtail / full-suspension', () => {
     const meanAbsoluteError =
       rows.reduce((sum, row) => sum + row.meanAbsoluteError, 0) / rows.length
     assert.ok(
-      meanAbsoluteError < 0.08,
-      `the overall MAE must stay below the 0.08 bar ceiling, got ${meanAbsoluteError.toFixed(3)}`,
+      meanAbsoluteError < 0.05,
+      `the overall MAE must stay below the 0.05 bar ceiling, got ${meanAbsoluteError.toFixed(3)}`,
     )
     assert.ok(MTB_FATBIKE_TOLERANCE_BAR > 0, 'the MTB window stays a positive tolerance')
   })

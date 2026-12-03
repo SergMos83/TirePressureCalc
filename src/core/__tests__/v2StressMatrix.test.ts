@@ -449,8 +449,9 @@ describe('v2.0 physics engine stress matrix', () => {
     )
   })
 
-  // 13. v2.0 Step 15: the discipline label reaches the physics only through the
-  // static axle split — no per-discipline pressure multiplier is left.
+  // 13. v2.0 Step 15: the discipline label reaches the physics mainly through the
+  // static axle split; v2.1 Step 16 added the single landing-impact exception for
+  // the three jump disciplines, which this case deliberately does not include.
   test('13. A discipline changes the pressure only through the axle split', () => {
     // The full wheel is spelled out, so no discipline preset (rim profile, casing
     // class) can leak into the comparison.

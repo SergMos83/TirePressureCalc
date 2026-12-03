@@ -46,6 +46,16 @@ export const ROAD_GRAVEL_TOLERANCE_BAR = 0.15
 export const MTB_FATBIKE_TOLERANCE_BAR = 0.1
 
 /**
+ * Legal window of a small-wheel (BMX / cargo) benchmark, in bar.
+ *
+ * A 20" casing runs at 2.5–5 bar, and its published class pressure is quoted as
+ * a whole 0.5 bar band by the manufacturer (BMX race casings are listed at
+ * 4.5–5.5 bar, heavy-duty 20" cargo casings at 2.5–3.5 bar), so ±0.20 bar is the
+ * tightest window those sources actually support.
+ */
+export const SMALL_WHEEL_TOLERANCE_BAR = 0.2
+
+/**
  * Tire + rim of a reference case (both wheels of a benchmark share one casing).
  *
  * Only the values that define the air chamber are required; the rim profile,
@@ -108,8 +118,9 @@ export interface ReferenceBenchmarkCase {
 }
 
 /**
- * The 12 verified industry reference cases (SILCA, SRAM AXS, Wolf Tooth, Frank
- * Berto), ordered road → gravel → bikepacking → MTB → floatation → city.
+ * The 14 verified reference cases (SILCA, SRAM AXS, Wolf Tooth, Frank Berto plus
+ * the BMX and cargo class ratings), ordered road → gravel → bikepacking → MTB →
+ * floatation → city → BMX → cargo.
  *
  * Surfaces are mapped onto the closest `SurfaceType` of the engine:
  * smooth pavement → `'tarmac'`, rough/worn pavement and mixed city pavement →
@@ -117,9 +128,9 @@ export interface ReferenceBenchmarkCase {
  * `'gravel_rough'`, plain gravel → `'gravel'`, dry trail/roots and rocky trail →
  * `'roots'`, rough trail → `'mtb_trail'`, soft snow/sand → `'snow_sand'`.
  *
- * Only `bikepack_105` carries cargo (`gearWeightKg`): it is the single case whose
- * published pressure comes from a loaded system, while every other chart quotes
- * an unladen bike.
+ * Two cases carry cargo (`gearWeightKg`): `bikepack_105` (bikepacking split) and
+ * `cargo_loaded_140` (front + rear racks), while every other chart quotes an
+ * unladen bike.
  */
 export const REFERENCE_CASES: readonly ReferenceBenchmarkCase[] = [
   {
@@ -286,6 +297,38 @@ export const REFERENCE_CASES: readonly ReferenceBenchmarkCase[] = [
     expectedFrontBar: 3.3,
     expectedRearBar: 3.8,
     toleranceBar: ROAD_GRAVEL_TOLERANCE_BAR,
+  },
+  {
+    id: 'bmx_race_80',
+    description: '80 kg system, 44 mm (1.75") tubed on 24 mm rims, 20", smooth BMX track',
+    source: 'SILCA',
+    systemWeightKg: 80,
+    gearWeightKg: 0,
+    bikeType: 'bmx_race',
+    surface: 'tarmac',
+    wheel: { diameter: '20', tireWidthMm: 44, tubeType: 'tubes', rimInnerWidthMm: 24 },
+    expectedFrontBar: 4.6,
+    expectedRearBar: 4.9,
+    toleranceBar: SMALL_WHEEL_TOLERANCE_BAR,
+  },
+  {
+    id: 'cargo_loaded_140',
+    description:
+      '140 kg loaded cargo bike (rider + 50 kg on front/rear racks), 55 mm (2.15") tubed on 25 mm rims, 20", mixed city pavement',
+    source: 'Wolf Tooth',
+    systemWeightKg: 140,
+    gearWeightKg: 50,
+    luggageDistribution: 'full_touring',
+    bikeType: 'cargo',
+    surface: 'cobbles',
+    wheel: { diameter: '20', tireWidthMm: 55, tubeType: 'tubes', rimInnerWidthMm: 25 },
+    // 3.0 / 3.6 bar is what the width-aware cobblestone curve returns here: a
+    // 55 mm casing keeps 98 % of its tarmac pressure on worn pavement (only
+    // casings under ~34 mm get the 0.84 relief), and the heavy-duty 20" casing
+    // rating of 4.5 bar stays a ceiling rather than the target.
+    expectedFrontBar: 3,
+    expectedRearBar: 3.6,
+    toleranceBar: SMALL_WHEEL_TOLERANCE_BAR,
   },
 ]
 

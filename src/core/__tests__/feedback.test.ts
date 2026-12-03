@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 
 import {
+  ADMIN_REPLY_HINT,
   DEFAULT_WEB_APP_URL,
   FEEDBACK_DELIVERY_FAILED_TEXT,
   FEEDBACK_PROMPT_PLACEHOLDER,
@@ -48,6 +49,25 @@ function recordingApi(ok = true): RecordingApi {
     return Promise.resolve(ok)
   }
   return { callApi, calls }
+}
+
+/**
+ * Captures `console.warn` for one test: a rejected `ADMIN_CHAT_ID` has to be
+ * reported in the worker log, and the assertion needs to see that line.
+ */
+function withConsoleWarn<T>(run: () => Promise<T>): {
+  readonly result: Promise<T>
+  readonly messages: string[]
+} {
+  const messages: string[] = []
+  const original = console.warn
+  console.warn = (...args: unknown[]): void => {
+    messages.push(args.map((arg) => String(arg)).join(' '))
+  }
+  const result = run().finally(() => {
+    console.warn = original
+  })
+  return { result, messages }
 }
 
 function botUser(id: number, username?: string): Record<string, unknown> {
@@ -194,8 +214,14 @@ describe('feedback flow — forwarding to the developer', () => {
     assert.deepEqual(methodNames(calls), ['sendMessage', 'copyMessage', 'sendMessage'])
 
     const header = String(firstCall(calls, 'sendMessage').text)
-    assert.equal(header, '📩 Новое обращение [UID:424242] от Сергей М (@sergm):')
+    assert.equal(
+      header,
+      '📩 Новое обращение [UID:424242] от Сергей М (@sergm):' + `\n\n${ADMIN_REPLY_HINT}`,
+    )
     assert.match(header, /\[UID:(\d+)\]/)
+    // The hint tells the developer how to answer, and it must not shadow the id.
+    assert.ok(header.includes(ADMIN_REPLY_HINT), 'the header explains the Reply gesture')
+    assert.ok(header.includes('[UID:...]'), 'the hint names the token it needs')
     assert.equal(firstCall(calls, 'sendMessage').chat_id, ADMIN_CHAT_ID)
 
     const copy = firstCall(calls, 'copyMessage')
@@ -221,7 +247,7 @@ describe('feedback flow — forwarding to the developer', () => {
     assert.equal(outcome, 'feedback_forwarded')
     assert.equal(
       firstCall(calls, 'sendMessage').text,
-      '📩 Новое обращение [UID:424242] от Сергей М (@без_username):',
+      '📩 Новое обращение [UID:424242] от Сергей М (@без_username):' + `\n\n${ADMIN_REPLY_HINT}`,
     )
     assert.equal(firstCall(calls, 'copyMessage').message_id, 10)
   })
@@ -246,28 +272,70 @@ describe('feedback flow — forwarding to the developer', () => {
 
     const outcome = await handleFeedbackUpdate(messageUpdate('Не работает'), ENV, callApi)
 
-    assert.equal(outcome, 'error')
+    assert.equal(outcome, 'feedback_failed')
     assert.equal(calls[calls.length - 1].payload.text, FEEDBACK_DELIVERY_FAILED_TEXT)
   })
 
-  test('without ADMIN_CHAT_ID the flow is a no-op but /start still works', async () => {
+  test('a service message without content stays silent even without ADMIN_CHAT_ID', async () => {
+    const { callApi, calls } = recordingApi()
+
+    const outcome = await handleFeedbackUpdate(
+      messageUpdate('', {
+        successful_payment: { currency: 'XTR', total_amount: 26, telegram_payment_charge_id: 'x' },
+      }),
+      {},
+      callApi,
+    )
+
+    assert.equal(outcome, 'ignored')
+    assert.deepEqual(calls, [])
+  })
+
+  test('without ADMIN_CHAT_ID the report is answered with the failure line, not dropped', async () => {
     const { callApi, calls } = recordingApi()
 
     const outcome = await handleFeedbackUpdate(messageUpdate('Есть идея'), {}, callApi)
-    assert.equal(outcome, 'ignored')
-    assert.deepEqual(calls, [])
 
-    // A non-numeric value is treated exactly like a missing variable.
-    const invalid = recordingApi()
+    assert.equal(outcome, 'feedback_failed')
+    assert.deepEqual(methodNames(calls), ['sendMessage'])
+    assert.equal(firstCall(calls, 'sendMessage').chat_id, USER_ID)
+    assert.equal(firstCall(calls, 'sendMessage').text, FEEDBACK_DELIVERY_FAILED_TEXT)
+
+    // The entry points behave the same way: no composer in front of a dead flow.
+    for (const entry of ['/feedback', '/start feedback']) {
+      const prompt = recordingApi()
+      assert.equal(await handleFeedbackUpdate(messageUpdate(entry), {}, prompt.callApi), 'feedback_failed')
+      assert.equal(firstCall(prompt.calls, 'sendMessage').text, FEEDBACK_DELIVERY_FAILED_TEXT)
+    }
+
+    const button = recordingApi()
     assert.equal(
-      await handleFeedbackUpdate(messageUpdate('Есть идея'), { ADMIN_CHAT_ID: 'not-a-number' }, invalid.callApi),
-      'ignored',
+      await handleFeedbackUpdate(callbackUpdate(START_FEEDBACK_CALLBACK), {}, button.callApi),
+      'feedback_failed',
     )
-    assert.deepEqual(invalid.calls, [])
+    assert.deepEqual(methodNames(button.calls), ['answerCallbackQuery', 'sendMessage'])
+    assert.equal(firstCall(button.calls, 'sendMessage').text, FEEDBACK_DELIVERY_FAILED_TEXT)
 
     const start = recordingApi()
     assert.equal(await handleFeedbackUpdate(messageUpdate('/start'), {}, start.callApi), 'start')
     assert.deepEqual(methodNames(start.calls), ['sendMessage'])
+  })
+
+  test('a non-numeric or group ADMIN_CHAT_ID is rejected with a warning', async () => {
+    for (const invalidId of ['not-a-number', '-1001779001234', '1 2', '+7999']) {
+      const { callApi, calls } = recordingApi()
+      const warnings = withConsoleWarn(() =>
+        handleFeedbackUpdate(messageUpdate('Есть идея'), { ADMIN_CHAT_ID: invalidId }, callApi),
+      )
+
+      const outcome = await warnings.result
+
+      assert.equal(outcome, 'feedback_failed', invalidId)
+      assert.equal(warnings.messages.length, 1, `${invalidId}: exactly one warning`)
+      assert.match(warnings.messages[0], /positive numeric user id/)
+      assert.deepEqual(methodNames(calls), ['sendMessage'])
+      assert.equal(firstCall(calls, 'sendMessage').text, FEEDBACK_DELIVERY_FAILED_TEXT)
+    }
   })
 
   test('the developer’s own messages are never forwarded to the developer', async () => {

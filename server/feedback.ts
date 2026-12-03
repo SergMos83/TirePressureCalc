@@ -13,8 +13,10 @@
  *   any other user message        → copied to `ADMIN_CHAT_ID` behind a `[UID:<id>]` header
  *   developer reply to a header   → delivered back to that user
  *
- * `ADMIN_CHAT_ID` is optional: without it every feedback branch stays a no-op and
- * the existing Stars handlers keep working unchanged.
+ * `ADMIN_CHAT_ID` is optional, but a missing one is no longer silent: the flow
+ * answers `FEEDBACK_DELIVERY_FAILED_TEXT` instead of swallowing the report, so a
+ * rider never believes a bug report went out when nobody is listening. The
+ * existing Stars handlers keep working unchanged either way.
  */
 
 /** Fallback Mini App URL used by the `/start` keyboard. */
@@ -56,6 +58,17 @@ export const FEEDBACK_REPLY_CONFIRM_TEXT = '✅ Ответ отправлен п
 /** Failure line for the developer when the answer could not be delivered. */
 export const FEEDBACK_REPLY_FAILED_TEXT = '⚠️ Не удалось отправить ответ пользователю.'
 
+/**
+ * Instruction under the `[UID:<id>]` header.
+ *
+ * The whole admin flow hangs on the developer replying to *that* message: the
+ * header is what carries the user id back, so the message has to say so.
+ */
+export const ADMIN_REPLY_HINT = '(Ответьте Reply именно на это сообщение с [UID:...])'
+
+/** Positive numeric Telegram user id — the only shape `ADMIN_CHAT_ID` accepts. */
+const POSITIVE_USER_ID_PATTERN = /^\d{1,20}$/
+
 /** Message fields that make a message worth forwarding (text is handled apart). */
 const FORWARDABLE_ATTACHMENTS: readonly string[] = [
   'photo',
@@ -74,8 +87,10 @@ const MAX_REPLY_DEPTH = 3
 /** Environment values the feedback flow reads. */
 export interface FeedbackEnv {
   /**
-   * Numeric Telegram user id of the developer. Optional by design: when it is
-   * missing or not numeric the flow is simply inactive (no crash, no retry).
+   * Numeric Telegram *user* id of the developer (positive, `/^\d{1,20}$/`).
+   * Optional by design: when it is missing or not a positive numeric id the
+   * delivery is disabled with a `console.warn`, and the user is told that the
+   * report could not be handed over instead of the message being dropped.
    */
   readonly ADMIN_CHAT_ID?: string
   /** Public HTTPS URL of the mini app; defaults to `DEFAULT_WEB_APP_URL`. */
@@ -100,6 +115,8 @@ export type FeedbackOutcome =
   | 'feedback_prompt'
   | 'feedback_forwarded'
   | 'feedback_reply'
+  /** The report could not be delivered (no `ADMIN_CHAT_ID` or a transport error). */
+  | 'feedback_failed'
   | 'error'
 
 /**
@@ -143,8 +160,7 @@ async function dispatch(
     if (callback.message === null) {
       return 'ignored'
     }
-    await sendFeedbackPrompt(callback.message.chat.id, callApi)
-    return 'feedback_prompt'
+    return startFeedbackFlow(callback.message.chat.id, adminChatId, callApi)
   }
 
   const message = readMessage(update.message)
@@ -162,13 +178,11 @@ async function dispatch(
   const command = parseCommand(message.text)
   if (command !== null) {
     if (command.name === FEEDBACK_COMMAND) {
-      await sendFeedbackPrompt(message.chat.id, callApi)
-      return 'feedback_prompt'
+      return startFeedbackFlow(message.chat.id, adminChatId, callApi)
     }
     if (command.name === 'start') {
       if (command.payload === FEEDBACK_COMMAND) {
-        await sendFeedbackPrompt(message.chat.id, callApi)
-        return 'feedback_prompt'
+        return startFeedbackFlow(message.chat.id, adminChatId, callApi)
       }
       await callApi('sendMessage', buildStartMessage(message.chat, webAppUrl))
       return 'start'
@@ -182,15 +196,47 @@ async function dispatch(
     return 'ignored'
   }
 
-  // Payments and service messages are not feedback.
-  if (adminChatId === null || !message.hasContent) {
+  // Payments and service messages are not feedback — nothing to report.
+  if (!message.hasContent) {
     return 'ignored'
+  }
+  // Without an admin id the report has nowhere to go: say so instead of dropping
+  // it silently, which looked exactly like a successful delivery to the rider.
+  if (adminChatId === null) {
+    await reportDeliveryFailure(message.chat.id, callApi)
+    return 'feedback_failed'
   }
   if (String(message.chat.id) === adminChatId) {
     return 'ignored'
   }
 
-  return (await forwardToDeveloper(message, adminChatId, callApi)) ? 'feedback_forwarded' : 'error'
+  return (await forwardToDeveloper(message, adminChatId, callApi))
+    ? 'feedback_forwarded'
+    : 'feedback_failed'
+}
+
+/**
+ * Opens the report composer, or tells the user that nobody can receive it.
+ *
+ * The prompt is only useful when an admin id exists: a `force_reply` composer in
+ * front of a flow that would drop the answer is worse than a plain failure line.
+ */
+async function startFeedbackFlow(
+  chatId: number,
+  adminChatId: string | null,
+  callApi: TelegramApiCaller,
+): Promise<FeedbackOutcome> {
+  if (adminChatId === null) {
+    await reportDeliveryFailure(chatId, callApi)
+    return 'feedback_failed'
+  }
+  await sendFeedbackPrompt(chatId, callApi)
+  return 'feedback_prompt'
+}
+
+/** Calm failure line for the user — used wherever the report cannot be routed. */
+async function reportDeliveryFailure(chatId: number, callApi: TelegramApiCaller): Promise<void> {
+  await callApi('sendMessage', { chat_id: chatId, text: FEEDBACK_DELIVERY_FAILED_TEXT })
 }
 
 /** Inline keyboard button: `web_app` is private-chat only, so groups get a link. */
@@ -256,10 +302,7 @@ async function forwardToDeveloper(
   })
 
   if (!headerSent || !copied) {
-    await callApi('sendMessage', {
-      chat_id: message.chat.id,
-      text: FEEDBACK_DELIVERY_FAILED_TEXT,
-    })
+    await reportDeliveryFailure(message.chat.id, callApi)
     return false
   }
 
@@ -267,10 +310,19 @@ async function forwardToDeveloper(
   return true
 }
 
-/** `📩 Новое обращение [UID:42] от Сергей М (@sergm):` — the reply anchor. */
+/**
+ * Admin message that anchors the answer:
+ * `📩 Новое обращение [UID:42] от Сергей М (@sergm):` plus the reply hint.
+ *
+ * The `[UID:<id>]` token is what `extractUserId` reads back from the developer's
+ * reply, and the hint explains that one gesture.
+ */
 function buildHeaderText(user: TelegramUser): string {
   const username = user.username === null ? 'без_username' : user.username
-  return `📩 Новое обращение [UID:${user.id}] от ${displayName(user)} (@${username}):`
+  return (
+    `📩 Новое обращение [UID:${user.id}] от ${displayName(user)} (@${username}):` +
+    `\n\n${ADMIN_REPLY_HINT}`
+  )
 }
 
 /**
@@ -425,13 +477,24 @@ function displayName(user: TelegramUser): string {
 }
 
 /**
- * `ADMIN_CHAT_ID` is optional and never trusted blindly: anything but a numeric
- * id (missing variable, placeholder text, stray space) disables the flow instead
- * of crashing the webhook.
+ * `ADMIN_CHAT_ID` is optional and never trusted blindly: only a *positive* numeric
+ * user id addresses a private chat of the developer. Anything else — a missing
+ * variable, placeholder text, a stray space, or a group/supergroup id (negative)
+ * — disables the flow with a warning instead of breaking admin `Reply` routing,
+ * which compares `from.id` against this value and would never match a group id.
  */
 function readAdminChatId(env: FeedbackEnv): string | null {
   const raw = typeof env.ADMIN_CHAT_ID === 'string' ? env.ADMIN_CHAT_ID.trim() : ''
-  return /^-?\d{1,20}$/.test(raw) ? raw : null
+  if (raw === '') {
+    return null
+  }
+  if (!POSITIVE_USER_ID_PATTERN.test(raw)) {
+    console.warn(
+      `[feedback] ADMIN_CHAT_ID must be a positive numeric user id, got "${raw.slice(0, 8)}" — feedback delivery is disabled`,
+    )
+    return null
+  }
+  return raw
 }
 
 /** Only an absolute HTTPS URL may be handed to Telegram as a `web_app` URL. */

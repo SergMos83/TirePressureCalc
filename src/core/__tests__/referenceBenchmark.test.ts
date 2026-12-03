@@ -10,6 +10,7 @@ import {
   MTB_FATBIKE_TOLERANCE_BAR,
   REFERENCE_CASES,
   ROAD_GRAVEL_TOLERANCE_BAR,
+  SMALL_WHEEL_TOLERANCE_BAR,
   toCalculationInput,
 } from '@/core/referenceDataset'
 import type { ReferenceBenchmarkCase } from '@/core/referenceDataset'
@@ -19,12 +20,13 @@ import type { BikeType } from '@/types/calculator'
  * Calibration benchmark of the engine against the verified industry reference
  * dataset (v2.0 Step 2).
  *
- * The suite runs the v2.0 torus-volume engine on all 12 published cases (SILCA,
- * SRAM AXS, Wolf Tooth, Frank Berto), prints a comparison table plus the overall
- * Mean Absolute Error, and enforces the calibration contract of Step 2:
+ * The suite runs the v2.0 torus-volume engine on all 14 published cases (SILCA,
+ * SRAM AXS, Wolf Tooth, Frank Berto plus the BMX / cargo class ratings), prints
+ * a comparison table plus the overall Mean Absolute Error, and enforces the
+ * calibration contract of Step 2:
  *
  *   - every case must land inside its own `toleranceBar` window on both wheels
- *     (0.15 bar road/gravel, 0.10 bar MTB/fatbike),
+ *     (0.15 bar road/gravel, 0.10 bar MTB/fatbike, 0.20 bar BMX/cargo),
  *   - the overall MAE must stay below `MAX_MEAN_ABSOLUTE_ERROR_BAR`,
  *   - and every pressure still has to be physically sound: finite, positive, the
  *     rear never softer than the front, both inside
@@ -35,13 +37,24 @@ import type { BikeType } from '@/types/calculator'
 const PRESSURE_EPSILON_BAR = 1e-9
 
 /**
+ * Slack of the tolerance comparison.
+ *
+ * Both the chart value and the engine value are one-decimal numbers, so a delta
+ * that is exactly ±`toleranceBar` in decimal can evaluate to
+ * `0.10000000000000009` in binary floating point; that difference is the
+ * representation, not a calibration error.
+ */
+const TOLERANCE_EPSILON_BAR = 1e-9
+
+/**
  * Accuracy ceiling of the whole calibration, in bar.
  *
- * The 12 published charts disagree with each other by a few hundredths of a bar
+ * The 14 published charts disagree with each other by a few hundredths of a bar
  * on the same casing, so a well-calibrated engine converges on ~0.02–0.04 bar;
- * 0.08 bar leaves room for a single re-calibration without hiding a regression.
+ * 0.05 bar is the contract this suite enforces, which leaves room for a single
+ * re-calibration without hiding a regression.
  */
-const MAX_MEAN_ABSOLUTE_ERROR_BAR = 0.08
+const MAX_MEAN_ABSOLUTE_ERROR_BAR = 0.05
 
 /** Fixed widths of the diagnostic table, in characters. */
 const CASE_ID_COLUMN_WIDTH = 18
@@ -96,8 +109,8 @@ describe('v2.0 industry reference benchmark', () => {
     )
   })
 
-  test('reference dataset holds 12 unique, self-consistent cases', () => {
-    assert.equal(REFERENCE_CASES.length, 12)
+  test('reference dataset holds 14 unique, self-consistent cases', () => {
+    assert.equal(REFERENCE_CASES.length, 14)
 
     const ids = new Set(REFERENCE_CASES.map((benchmarkCase) => benchmarkCase.id))
     assert.equal(ids.size, REFERENCE_CASES.length, 'case ids must be unique')
@@ -111,8 +124,8 @@ describe('v2.0 industry reference benchmark', () => {
         `${id}: the rear chart value is never below the front one`,
       )
       assert.ok(
-        benchmarkCase.toleranceBar > 0 && benchmarkCase.toleranceBar <= ROAD_GRAVEL_TOLERANCE_BAR,
-        `${id}: tolerance must be inside (0, ${ROAD_GRAVEL_TOLERANCE_BAR}] bar`,
+        benchmarkCase.toleranceBar > 0 && benchmarkCase.toleranceBar <= SMALL_WHEEL_TOLERANCE_BAR,
+        `${id}: tolerance must be inside (0, ${SMALL_WHEEL_TOLERANCE_BAR}] bar`,
       )
       if (MTB_AND_FAT_BIKE_TYPES.includes(benchmarkCase.bikeType)) {
         assert.equal(
@@ -140,13 +153,13 @@ describe('v2.0 industry reference benchmark', () => {
 
       // The calibration contract: both wheels inside the per-case tolerance.
       assert.ok(
-        Math.abs(row.frontDeltaBar) <= benchmarkCase.toleranceBar,
+        isWithinTolerance(row.frontDeltaBar, benchmarkCase.toleranceBar),
         `${benchmarkCase.id}: front ${row.actualFrontBar} bar is ${formatDelta(row.frontDeltaBar)} ` +
           `from the published ${benchmarkCase.expectedFrontBar} bar ` +
           `(tolerance ±${benchmarkCase.toleranceBar} bar)`,
       )
       assert.ok(
-        Math.abs(row.rearDeltaBar) <= benchmarkCase.toleranceBar,
+        isWithinTolerance(row.rearDeltaBar, benchmarkCase.toleranceBar),
         `${benchmarkCase.id}: rear ${row.actualRearBar} bar is ${formatDelta(row.rearDeltaBar)} ` +
           `from the published ${benchmarkCase.expectedRearBar} bar ` +
           `(tolerance ±${benchmarkCase.toleranceBar} bar)`,
@@ -190,6 +203,11 @@ function buildBenchmarkReport(): BenchmarkReport {
   }
 }
 
+/** How far a case may deviate, allowing for the binary representation of a delta. */
+function isWithinTolerance(deltaBar: number, toleranceBar: number): boolean {
+  return Math.abs(deltaBar) <= toleranceBar + TOLERANCE_EPSILON_BAR
+}
+
 /** Calculates one case and measures it against the published pressures. */
 function buildRow(benchmarkCase: ReferenceBenchmarkCase): BenchmarkRow {
   const result = calculateTirePressure(toCalculationInput(benchmarkCase))
@@ -203,8 +221,8 @@ function buildRow(benchmarkCase: ReferenceBenchmarkCase): BenchmarkRow {
     frontDeltaBar,
     rearDeltaBar,
     withinTolerance:
-      Math.abs(frontDeltaBar) <= benchmarkCase.toleranceBar &&
-      Math.abs(rearDeltaBar) <= benchmarkCase.toleranceBar,
+      isWithinTolerance(frontDeltaBar, benchmarkCase.toleranceBar) &&
+      isWithinTolerance(rearDeltaBar, benchmarkCase.toleranceBar),
   }
 }
 
@@ -215,9 +233,11 @@ function formatReport(report: BenchmarkReport): string {
   const separator = header.replace(/[^|]/g, '-')
 
   const lines = [
-    'v2.0 Step 2 — industry reference benchmark (torus-volume contact-patch engine)',
+    'v2.1 Step 16 — industry reference benchmark (torus-volume contact-patch engine)',
     `Cases: ${report.rows.length} | tolerance: ${ROAD_GRAVEL_TOLERANCE_BAR.toFixed(2)} bar road/gravel, ` +
-      `${MTB_FATBIKE_TOLERANCE_BAR.toFixed(2)} bar MTB/fatbike, MAE ceiling ${MAX_MEAN_ABSOLUTE_ERROR_BAR.toFixed(2)} bar`,
+      `${MTB_FATBIKE_TOLERANCE_BAR.toFixed(2)} bar MTB/fatbike, ` +
+      `${SMALL_WHEEL_TOLERANCE_BAR.toFixed(2)} bar BMX/cargo, ` +
+      `MAE ceiling ${MAX_MEAN_ABSOLUTE_ERROR_BAR.toFixed(2)} bar`,
     header,
     separator,
     ...report.rows.map((row) =>

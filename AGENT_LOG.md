@@ -59,4 +59,9 @@
 - Summary: убраны `chassisImpactFactor` (дисциплина задаёт только `frontWeightRatio` + 5 % разгрузку заднего колеса двухподвесом), введены кривая объёма `WIDTH_VOLUME_ANCHORS` вместо `WIDTH_EXPONENT`, BSD-показатель 0.35 → 0.15 по ширине и колоколообразная tubeless-кривая (2 % / 16 % на 38–48 мм / 7 % на 60 мм+); бенчмарк 12/12 (MAE 0.033 bar), minivelo 20"/59.7 мм — 1.9 / 2.2 bar.
 - Build: ok (`npm.cmd test` 100/100, lint 0/0, `tsc -b` + `vite build`)
 
+## 2026-12-03 — v2.1 Step 16: BMX/Dirt Impact Physics, Width-Aware Surface Roughness & Feedback Hardening
+- Files: изменены `src/core/calculator.ts`, `src/core/referenceDataset.ts`, `server/feedback.ts`, `src/core/__tests__/{referenceBenchmark,feedback,calculator,mtbSuspension,v2StressMatrix}.test.ts`, `AGENT_LOG.md`; создан `src/core/__tests__/v21Physics.test.ts`.
+- Summary: `impactFactor` (1.35/1.30/1.28 только для `bmx_race`/`bmx_park`/`dirt`, остальные 1.0), ширинозависимые `cobbles` (0.84→0.98) и `roots` (0.76→0.86) через `smoothstep`, плавный `referenceRimWidthMm` на 55–70 мм, кейсы `bmx_race_80` + `cargo_loaded_140` (14/14, MAE 0.043 bar); feedback больше не «молчит» без `ADMIN_CHAT_ID` и принимает только положительный числовой user id.
+- Build: ok (`npm.cmd test` 112/112, lint 0/0 на 35 файлах, `tsc -b` + `vite build` 39 модулей)
+
 

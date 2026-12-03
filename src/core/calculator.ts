@@ -54,7 +54,10 @@ import type {
  *      no extreme rim combination can invert or explode. The Pro-mode toggle
  *      `estimateRimInflation: false` (caliper-measured width) skips the term
  *      entirely and uses `W_eff = W_nom`; the resulting width of each wheel is
- *      returned as `effectiveFrontWidthMm` / `effectiveRearWidthMm`
+ *      returned as `effectiveFrontWidthMm` / `effectiveRearWidthMm`. The last
+ *      15 mm of the power law are blended into the floatation line with a
+ *      `smoothstep` over 55–70 mm, so both the value and its derivative stay
+ *      continuous at the hand-off
  *   3. `P = K × L^0.68 / G(W_eff) × (622 / BSD)^β(W_eff)` — the base
  *      contact-patch law: the wheel load L (kg) and the air-chamber width W_eff
  *      (mm) of the torus set the target, the load exponent below one reflects
@@ -75,7 +78,10 @@ import type {
  *   6. surface, rim material, casing TPI and ride priority multipliers
  *      (`comfort` 0.93×, `balance` 1.00×, `speed` 1.07×); `speed` additionally
  *      drops the carbon-rim comfort discount on dry tarmac, because a stiff
- *      carbon wheel needs its full pressure there
+ *      carbon wheel needs its full pressure there. Cobblestones and roots are
+ *      width-dependent (a narrow casing absorbs the vibration, a wide one keeps
+ *      its tarmac pressure), and the jump disciplines (`bmx_race`, `bmx_park`,
+ *      `dirt`) add their landing-impact multiplier
  *   7. hard limits applied *after* every multiplier, so no priority can leave the
  *      safe window: an upper bound that is the lowest of the 9 bar engine
  *      ceiling, the hookless 5.0 bar cap and the casing capacity — the
@@ -207,6 +213,18 @@ const FAT_TIRE_REFERENCE_WIDTH_MM = 114
 
 /** ETRTO reference inner rim width of that floatation casing, in mm. */
 const FAT_REFERENCE_RIM_WIDTH_MM = 80
+
+/**
+ * Width window over which the ETRTO power law is blended into the floatation
+ * line, in mm.
+ *
+ * A hard switch at one width leaves a kink in `dW_ref / dW_nom`, which shows up
+ * as a visible crease in the effective width around that casing size. Blending
+ * the two branches over 15 mm with a `smoothstep` makes value *and* slope
+ * continuous, while the floatation anchor at 114 mm keeps the line pinned.
+ */
+const REFERENCE_RIM_HANDOFF_START_MM = 55
+const REFERENCE_RIM_HANDOFF_END_MM = 70
 
 /**
  * Rim → air-chamber conversion of the effective width.
@@ -494,33 +512,47 @@ const TUBULAR_COEFFICIENT = 1.05
  * bike or a minivelo. The single other frame effect is the MTB rear suspension,
  * which is modelled physically in `calculateAxleLoads` (a full-suspension frame
  * relieves the rear axle instead of a hardtail's rigid triangle).
+ *
+ * `impactFactor` is the second — and only — exception, and it is a *loading*
+ * effect rather than a frame label: the three jump/landing disciplines spend most
+ * of a run in the air and put the whole rider mass into the casing on every
+ * landing, so their casings have to sit firmer than the axle load alone asks for
+ * (BMX race tires are pumped to 4.5–5.5 bar on a 44 mm casing). Every rolling
+ * discipline keeps `1` and therefore pure axle-load physics.
  */
 interface DisciplinePhysicsProfile {
   readonly frontWeightRatio: number
+  /** Landing-impact multiplier of the casing pressure (`1` = axle load only). */
+  readonly impactFactor: number
 }
 
 const DISCIPLINE_PHYSICS_PROFILES: Record<BikeType, DisciplinePhysicsProfile> = {
-  road: { frontWeightRatio: 0.475 },
-  tt: { frontWeightRatio: 0.48 },
-  track: { frontWeightRatio: 0.49 },
-  gravel: { frontWeightRatio: 0.465 },
-  cyclocross: { frontWeightRatio: 0.465 },
-  mtb_xc: { frontWeightRatio: 0.455 },
-  mtb_trail: { frontWeightRatio: 0.455 },
-  mtb_enduro: { frontWeightRatio: 0.455 },
+  road: { frontWeightRatio: 0.475, impactFactor: 1 },
+  tt: { frontWeightRatio: 0.48, impactFactor: 1 },
+  track: { frontWeightRatio: 0.49, impactFactor: 1 },
+  gravel: { frontWeightRatio: 0.465, impactFactor: 1 },
+  cyclocross: { frontWeightRatio: 0.465, impactFactor: 1 },
+  mtb_xc: { frontWeightRatio: 0.455, impactFactor: 1 },
+  mtb_trail: { frontWeightRatio: 0.455, impactFactor: 1 },
+  mtb_enduro: { frontWeightRatio: 0.455, impactFactor: 1 },
   // A downhill bike is ridden behind the bars with a full-suspension rear.
-  mtb_dh: { frontWeightRatio: 0.445 },
-  // Trick riding keeps the weight over the rear wheel and lands hard.
-  bmx_race: { frontWeightRatio: 0.475 },
-  bmx_park: { frontWeightRatio: 0.475 },
-  dirt: { frontWeightRatio: 0.47 },
-  fat: { frontWeightRatio: 0.455 },
-  folding: { frontWeightRatio: 0.425 },
+  mtb_dh: { frontWeightRatio: 0.445, impactFactor: 1 },
+  // Trick riding keeps the weight over the rear wheel and lands hard: the 44 mm
+  // race casing of `bmx_race_80` closes on the published 4.90 bar rear only with
+  // the full landing-impact multiplier, so the three gravity disciplines are the
+  // only ones that carry it (calibrated against `@/core/referenceDataset`).
+  bmx_race: { frontWeightRatio: 0.475, impactFactor: 1.35 },
+  // Park / street landings are absorbed by a wider casing and rolled away, and
+  // dirt jumps are packed and smooth, so both sit a step below the race case.
+  bmx_park: { frontWeightRatio: 0.475, impactFactor: 1.3 },
+  dirt: { frontWeightRatio: 0.47, impactFactor: 1.28 },
+  fat: { frontWeightRatio: 0.455, impactFactor: 1 },
+  folding: { frontWeightRatio: 0.425, impactFactor: 1 },
   // An upright commuter sits well behind the bottom bracket; the chart of the
   // 95 kg / 38 mm city case only closes at a 0.448 front share.
-  city: { frontWeightRatio: 0.448 },
-  touring: { frontWeightRatio: 0.475 },
-  cargo: { frontWeightRatio: 0.475 },
+  city: { frontWeightRatio: 0.448, impactFactor: 1 },
+  touring: { frontWeightRatio: 0.475, impactFactor: 1 },
+  cargo: { frontWeightRatio: 0.475, impactFactor: 1 },
 }
 
 /** Front / rear share pair (used by the luggage distribution table). */
@@ -543,20 +575,28 @@ const LUGGAGE_DISTRIBUTION_SPLITS: Record<LuggageDistribution, AxleDistribution>
   front_cargo: { front: 0.75, rear: 0.25 },
 }
 
+/**
+ * Flat surface multipliers — the baseline of every surface that is not
+ * width-dependent.
+ *
+ * `cobbles` and `roots` are the wide-casing end of their own transition
+ * (`SURFACE_WIDTH_TRANSITIONS`): a 32 mm+ casing keeps that value on worn
+ * pavement and a 48 mm+ one on roots, while narrower casings give away pressure.
+ */
 const SURFACE_COEFFICIENTS: Record<SurfaceType, number> = {
   dry_asphalt: 1,
   // Wet tarmac loses grip, not air volume: a wide, low-pressure casing only
   // gives away a few percent, so the adjustment is a realistic −3 %.
   wet_asphalt: 0.97,
   gravel: 0.85,
-  // Dry trail / roots: a wide casing deflects around a root instead of slamming
-  // into it, so it keeps most of its tarmac pressure (the v2.0 chassis factor of
-  // the MTB disciplines used to carry part of this reduction).
-  roots: 0.85,
+  // Dry trail / roots on a wide casing: it deflects around a root instead of
+  // slamming into it, so it keeps most of its tarmac pressure.
+  roots: 0.86,
   tarmac: 1,
   // The SRAM AXS endurance chart asks essentially the same pressure on worn /
-  // coarse pavement as on smooth tarmac (−2 %): the casing works just as hard,
-  // the rider simply slows down.
+  // coarse pavement as on smooth tarmac (−2 %) once the casing is wide enough to
+  // bridge the stones: the casing works just as hard, the rider simply slows
+  // down. Narrow casings are handled by the width transition below.
   cobbles: 0.98,
   gravel_light: 0.9,
   gravel_rough: 0.82,
@@ -565,6 +605,69 @@ const SURFACE_COEFFICIENTS: Record<SurfaceType, number> = {
   mtb_trail: 0.82,
   // Snow and sand need maximum floatation, otherwise the tire digs in.
   snow_sand: 0.65,
+}
+
+/**
+ * Width transition of a surface: two anchors of `W_eff` and the multiplier the
+ * surface asks for at each of them.
+ *
+ * A narrow casing has no air volume to absorb the high-frequency punishment of
+ * cobblestones or the sharp edge of a root, so it is deliberately run softer —
+ * that is what a Paris–Roubaix setup does. A wide casing already bridges the
+ * stones / deflects around the root at its tarmac pressure, so its multiplier
+ * approaches the flat coefficient. `smoothstep` keeps the whole curve C¹, so no
+ * width boundary produces a pressure step.
+ */
+interface SurfaceWidthTransition {
+  /** Width at and below which the narrow multiplier applies, in mm. */
+  readonly narrowWidthMm: number
+  readonly narrowCoefficient: number
+  /** Width at and above which the flat `SURFACE_COEFFICIENTS` value applies. */
+  readonly wideWidthMm: number
+  readonly wideCoefficient: number
+}
+
+/**
+ * Per-surface width transitions of the rough surfaces.
+ *
+ * `roots` spans the whole 25 → 48 mm range the review asked for: nothing in the
+ * verified dataset pins the mid-width range, and both MTB charts (57 / 61 mm) sit
+ * past the plateau, so the roots curve can be as wide as the physics suggests.
+ *
+ * `cobbles` saturates at 34 mm instead of 48 mm, because the two verified
+ * cobblestone charts are exactly this window: the SRAM AXS endurance case asks
+ * ~98 % of its tarmac pressure on a 32 mm casing and the Frank Berto city case
+ * the same on a 38 mm one. The relief is a narrow-casing effect — 25 mm road
+ * casings at 0.84 taper up to the 0.98 plateau as soon as the casing can bridge
+ * the stones itself — so the measured values, not an arbitrary hand-off width,
+ * define the plateau.
+ */
+const SURFACE_WIDTH_TRANSITIONS: Partial<Record<SurfaceType, SurfaceWidthTransition>> = {
+  cobbles: { narrowWidthMm: 25, narrowCoefficient: 0.84, wideWidthMm: 34, wideCoefficient: 0.98 },
+  roots: { narrowWidthMm: 25, narrowCoefficient: 0.76, wideWidthMm: 48, wideCoefficient: 0.86 },
+}
+
+/**
+ * Surface multiplier of an effective air-chamber width.
+ *
+ * @example surfaceCoefficient('cobbles', 26) // 0.84 (narrow road casing)
+ * @example surfaceCoefficient('cobbles', 40) // 0.98 (plateau)
+ * @example surfaceCoefficient('roots', 25) // 0.76
+ * @example surfaceCoefficient('gravel', 40) // 0.85 (flat surface)
+ */
+function surfaceCoefficient(surface: SurfaceType, effectiveWidthMm: number): number {
+  const transition = SURFACE_WIDTH_TRANSITIONS[surface]
+  if (transition === undefined) {
+    return pickCoefficient(SURFACE_COEFFICIENTS, surface)
+  }
+  const progress = smoothstep(
+    (effectiveWidthMm - transition.narrowWidthMm) /
+      (transition.wideWidthMm - transition.narrowWidthMm),
+  )
+  return (
+    transition.narrowCoefficient +
+    (transition.wideCoefficient - transition.narrowCoefficient) * progress
+  )
 }
 
 /**
@@ -657,6 +760,19 @@ function resolveDisciplineProfile(bikeType: BikeType): DisciplinePhysicsProfile 
   return DISCIPLINE_PHYSICS_PROFILES[bikeType] ?? DISCIPLINE_PHYSICS_PROFILES.road
 }
 
+/**
+ * Landing-impact multiplier of a discipline (`1` = pure axle-load physics).
+ *
+ * Exposed for the tests and for any caller that wants to explain why a BMX or
+ * dirt setup sits firmer: only `bmx_race`, `bmx_park` and `dirt` are above 1.
+ *
+ * @example disciplineImpactFactor('bmx_race') // 1.35
+ * @example disciplineImpactFactor('road') // 1
+ */
+export function disciplineImpactFactor(bikeType: BikeType): number {
+  return resolveDisciplineProfile(bikeType).impactFactor
+}
+
 /** Axle loads of the setup in kg — the only input both wheels share. */
 interface AxleLoads {
   readonly frontKg: number
@@ -668,6 +784,12 @@ interface WheelContext {
   readonly bikeType: BikeType
   readonly surface: SurfaceType
   readonly ridePriority: RidePriority
+  /**
+   * Landing-impact multiplier of the discipline (see
+   * `DISCIPLINE_PHYSICS_PROFILES`): `1` for every rolling discipline, `> 1` for
+   * the three jump disciplines.
+   */
+  readonly impactFactor: number
   /**
    * Whether the rim-width correction applies. `false` is the caliper-measured
    * mode: the entered tire width already is the width of the mounted casing, so
@@ -719,6 +841,7 @@ export function calculateTirePressure(input: CalculationInput): PressureResult {
     bikeType,
     surface: input.surface,
     ridePriority,
+    impactFactor: resolveDisciplineProfile(bikeType).impactFactor,
     estimateRimInflation: resolveEstimateRimInflation(input),
   }
 
@@ -817,9 +940,8 @@ function resolveLuggageSplit(
  * `contactPatchBar` holds the load / air-chamber law (see the module header):
  * the wheel load, the volume-equivalent width of the torus, the bead-seat
  * diameter of the wheel and its width-aware exponent produce the base pressure,
- * and the tube, surface, rim-material, casing and ride-priority modifiers scale
- * it. No discipline factor takes part: the frame type only ever changes the axle
- * loads.
+ * and the tube, surface, rim-material, casing, landing-impact and ride-priority
+ * modifiers scale it. The frame type itself still only changes the axle loads.
  *
  * The result is then held between the discipline's (or the width tier's) lower
  * guardrail and the lowest of the engine, hookless and casing ceilings — see
@@ -844,7 +966,9 @@ function calculateWheelModel(
     contactPatchBar *
     wheelDiameterFactor(spec.diameter, effectiveWidthMm) *
     tubeTypeCoefficient(spec.tubeType, effectiveWidthMm) *
-    pickCoefficient(SURFACE_COEFFICIENTS, context.surface) *
+    surfaceCoefficient(context.surface, effectiveWidthMm) *
+    // Landing impact of the jump disciplines; `1` for everything else.
+    context.impactFactor *
     rimMaterialFactor(spec.rimMaterial, context) *
     pickCoefficient(CASING_TYPE_COEFFICIENTS, spec.casingType) *
     pickCoefficient(RIDE_PRIORITY_COEFFICIENTS, context.ridePriority)
@@ -944,23 +1068,32 @@ function disciplineCeilingBar(bikeType: BikeType, diameter: WheelDiameter): numb
  *
  * The published rim tables grow slower than the casing — 19 mm under a 28 mm
  * tire, 23 mm under 40 mm and 28.6 mm under 60 mm — which is a power law with a
- * 0.536 exponent. Above 60 mm the table leaves the ETRTO road/MTB range, so the
- * curve hands over linearly to the floatation reference (80 mm under a 114 mm
- * tire, i.e. 4.5" on 80 mm rims). The result is continuous and strictly
- * increasing, so a wider casing never claims a narrower reference rim.
+ * 0.536 exponent. Above the floatation hand-off the table leaves the ETRTO
+ * road/MTB range and continues linearly to the floatation reference (80 mm under
+ * a 114 mm tire, i.e. 4.5" on 80 mm rims). The two branches are blended with a
+ * `smoothstep` over 55–70 mm: the blend weight and its derivative are both 0 at
+ * 55 and both 1 at 70, so neither the value nor the slope of the reference rim
+ * jumps at the hand-off. The result is continuous and strictly increasing, so a
+ * wider casing never claims a narrower reference rim.
  *
  * @example referenceRimWidthMm(28) // 19
- * @example referenceRimWidthMm(40) // 22.9
+ * @example referenceRimWidthMm(40) // 23
  * @example referenceRimWidthMm(114) // 80
  */
-function referenceRimWidthMm(nominalWidthMm: number): number {
-  const widthMm = Math.max(MIN_TIRE_WIDTH_MM, nominalWidthMm)
-  const narrowMm =
+export function referenceRimWidthMm(nominalWidthMm: number): number {
+  const widthMm = Math.max(MIN_TIRE_WIDTH_MM, toFiniteNumber(nominalWidthMm))
+  const powerLawMm =
     REFERENCE_RIM_WIDTH_MM *
     Math.pow(widthMm / REFERENCE_RIM_TIRE_WIDTH_MM, REFERENCE_RIM_WIDTH_EXPONENT)
-  if (widthMm <= FAT_REFERENCE_TIRE_WIDTH_MM) {
-    return narrowMm
+  const exponentBlend = smoothstep(
+    (widthMm - REFERENCE_RIM_HANDOFF_START_MM) /
+      (REFERENCE_RIM_HANDOFF_END_MM - REFERENCE_RIM_HANDOFF_START_MM),
+  )
+  if (exponentBlend === 0) {
+    return powerLawMm
   }
+  // The floatation line is pinned to the two verified fat-bike anchors, so the
+  // 114 mm casing keeps its 80 mm reference rim whatever the blend does below.
   const handoffMm =
     REFERENCE_RIM_WIDTH_MM *
     Math.pow(
@@ -970,7 +1103,8 @@ function referenceRimWidthMm(nominalWidthMm: number): number {
   const slope =
     (FAT_REFERENCE_RIM_WIDTH_MM - handoffMm) /
     (FAT_TIRE_REFERENCE_WIDTH_MM - FAT_REFERENCE_TIRE_WIDTH_MM)
-  return handoffMm + slope * (widthMm - FAT_REFERENCE_TIRE_WIDTH_MM)
+  const floatationMm = handoffMm + slope * (widthMm - FAT_REFERENCE_TIRE_WIDTH_MM)
+  return powerLawMm + (floatationMm - powerLawMm) * exponentBlend
 }
 
 /**

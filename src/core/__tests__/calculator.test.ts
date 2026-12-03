@@ -8,6 +8,7 @@ import {
   MIN_STANDARD_PRESSURE_BAR,
   PLUS_TIRE_MIN_WIDTH_MM,
   calculateTirePressure,
+  disciplineImpactFactor,
   effectiveMaximumPressureBar,
   maximumPressureBar,
   minimumPressureBar,
@@ -56,9 +57,9 @@ import type {
  * (`CONTACT_PATCH_COEFFICIENT_BAR × L^0.68 / G(W_eff) × (622/BSD)^β(W)`), and
  * v2.0 Step 15 removed the per-discipline pressure factors again: the discipline
  * only sets the static axle split, the width/BSD/tubeless curves carry the rest.
- * against the 12 verified industry charts of `@/core/referenceDataset`
- * (SILCA / SRAM AXS / Wolf Tooth / Frank Berto, MAE 0.02 bar, 12/12 inside the
- * chart tolerances).
+ * against the 14 verified charts of `@/core/referenceDataset`
+ * (SILCA / SRAM AXS / Wolf Tooth / Frank Berto plus the BMX and cargo class
+ * ratings, MAE 0.04 bar, 14/14 inside the chart tolerances).
  *
  * The 23 scenarios below pin the result of every width class (road ≤30 mm,
  * gravel 30–60 mm, MTB up to 3.5", city, BMX, cargo, folding, fat) together with
@@ -492,7 +493,7 @@ describe('Golden Master: multi-range pressure calibration', () => {
     assert.equal(PLUS_TIRE_MIN_WIDTH_MM, 65)
   })
 
-  test('12. BMX race (44 mm, 20") vs BMX park (60 mm, 20"): 7.5 bar casing window', () => {
+  test('12. BMX race (44 mm, 20") vs BMX park (60 mm, 20"): landing impact & 7.5 bar window', () => {
     const buildBmx = (bikeType: 'bmx_race' | 'bmx_park', tireWidthMm: number): SetupOptions => ({
       bikeType,
       riderWeightKg: 85,
@@ -503,17 +504,16 @@ describe('Golden Master: multi-range pressure calibration', () => {
     const race = calculate(buildBmx('bmx_race', 44))
     const park = calculate(buildBmx('bmx_park', 60))
 
-    // v2.0 Step 15: the torus-volume law replaces the old discipline multipliers
-    // and the tubeless bell fades to ~7 % on 60 mm+ casings, so the 20" wheels land
-    // lower than the v1.0/v2.0 tables — the 7.5 bar casing window is unchanged.
-    expectBetween(race.front.bar, 3.2, 4.2, 'bmx_race front')
-    expectBetween(race.rear.bar, 3.4, 4.4, 'bmx_race rear')
-    // A tubed 60 mm park casing now closes on its 2.4 bar discipline floor, which
-    // is exactly what that floor is for: a soft 20" casing folds on a landing.
-    expectBetween(park.front.bar, 2.4, 2.6, 'bmx_park front')
-    expectBetween(park.rear.bar, 2.4, 2.6, 'bmx_park rear')
+    // Step 16: the landing-impact multiplier of the jump disciplines (1.35 race,
+    // 1.30 park) puts the 20" casings on the pressures a BMX rider actually runs
+    // (4.5–5.5 bar on a 44 mm race slick) instead of the plain axle-load result.
+    expectBetween(race.front.bar, 4.4, 5.2, 'bmx_race front')
+    expectBetween(race.rear.bar, 4.6, 5.4, 'bmx_race rear')
+    expectBetween(park.front.bar, 2.4, 3.2, 'bmx_park front')
+    expectBetween(park.rear.bar, 2.4, 3.4, 'bmx_park rear')
     assert.ok(race.front.bar > park.front.bar, 'the narrow race slick runs harder')
     assert.ok(race.rear.bar > park.rear.bar, 'and so does its rear wheel')
+    assert.ok(disciplineImpactFactor('bmx_race') > disciplineImpactFactor('bmx_park'))
 
     // The 7.5 bar window replaces the width capacity and neither wheel clamps.
     assert.equal(effectiveMaximumPressureBar('bmx_race', buildWheelSpec('bmx_race')), 7.5)
@@ -525,12 +525,18 @@ describe('Golden Master: multi-range pressure calibration', () => {
       assert.equal(result.rearMaxWidthCeilingApplied, false)
     }
 
-    // A light BMX rider still keeps the casing firm enough for a landing.
+    // A light BMX rider still keeps the casing firm enough for a landing: with the
+    // impact multiplier the 30 kg clamp calculates ~2.5 bar, i.e. just above the
+    // 2.4 bar floor instead of exactly on it.
     assert.equal(minimumPressureBar(44, 'bmx_race'), 2.4)
     assert.equal(minimumPressureBar(60, 'bmx_park'), 2.4)
     const light = calculate({ ...buildBmx('bmx_race', 44), riderWeightKg: 30 })
-    assert.equal(light.front.bar, 2.4, 'the BMX floor holds a light rider at 2.4 bar')
-    assert.equal(light.rear.bar, 2.4)
+    expectBetween(light.front.bar, 2.4, 2.6, 'light bmx_race front')
+    expectBetween(light.rear.bar, 2.4, 2.6, 'light bmx_race rear')
+    assert.ok(
+      light.front.bar >= minimumPressureBar(44, 'bmx_race'),
+      'the BMX floor is a guardrail the lightest rider still clears',
+    )
   })
 
   test('13. Heavy touring on 45 mm: load split, casing capacity & the clamp digest', () => {
@@ -980,8 +986,10 @@ describe('Golden Master: multi-range pressure calibration', () => {
     assert.ok(park16.front.bar > park20.front.bar, '16" > 20" on the same width and load')
     assert.ok(park16.rear.bar > park20.rear.bar)
     const measured16Over20 = park16.rear.bar / park20.rear.bar
+    // The wheel-size term is ~2.5–3 % on a 50 mm casing, and one 0.1 bar rounding
+    // step of these pressures is of the same order, so the band starts at 2 %.
     assert.ok(
-      measured16Over20 >= 1.03 && measured16Over20 <= 1.1,
+      measured16Over20 >= 1.02 && measured16Over20 <= 1.1,
       `the engine must move 16" above 20", got ${measured16Over20}`,
     )
 

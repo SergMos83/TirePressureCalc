@@ -1,0 +1,243 @@
+import assert from 'node:assert/strict'
+import { describe, test } from 'node:test'
+
+import {
+  calculateTirePressure,
+  disciplineImpactFactor,
+  referenceRimWidthMm,
+} from '@/core/calculator'
+import type {
+  BikeType,
+  CasingType,
+  PressureResult,
+  SurfaceType,
+  WheelDiameter,
+  WheelSpec,
+} from '@/types/calculator'
+
+/**
+ * Tests of the v2.1 Step 16 physics refinements (`TASK.md`).
+ *
+ * Three behaviours are pinned here, each through the public API:
+ *
+ *   1. the landing-impact multiplier is exactly `1` for every rolling discipline
+ *      and sits in the calibrated 1.28–1.35 band for the three jump disciplines,
+ *   2. `cobbles` and `roots` are width-dependent — a narrow casing is run softer
+ *      than a wide one on the same rough surface, smoothly and monotonically,
+ *   3. `referenceRimWidthMm` blends the ETRTO power law into the floatation line
+ *      over 55–70 mm, so neither its value nor its derivative jumps there.
+ */
+
+/** Rim profile / material shared by every wheel fixture. */
+const RIM_PROFILE = { rimType: 'hooked', rimMaterial: 'alloy' } as const
+
+/** Every discipline without a landing impact (all but the three jump ones). */
+const ROLLING_DISCIPLINES: readonly BikeType[] = [
+  'road',
+  'tt',
+  'track',
+  'gravel',
+  'cyclocross',
+  'mtb_xc',
+  'mtb_trail',
+  'mtb_enduro',
+  'mtb_dh',
+  'fat',
+  'folding',
+  'city',
+  'touring',
+  'cargo',
+]
+
+/** The jump / landing disciplines that carry the impact multiplier. */
+const JUMP_DISCIPLINES: readonly BikeType[] = ['bmx_race', 'bmx_park', 'dirt']
+
+/** One tubed casing of a fixture. */
+function wheel(
+  tireWidthMm: number,
+  rimInnerWidthMm: number,
+  diameter: WheelDiameter = '700c',
+  casingType: CasingType = 'standard',
+): WheelSpec {
+  return {
+    diameter,
+    tireWidthMm,
+    tubeType: 'tubes',
+    rimInnerWidthMm,
+    casingType,
+    ...RIM_PROFILE,
+  }
+}
+
+/** Runs the engine with the same wheel on both axles (every input spelled out). */
+function run(
+  bikeType: BikeType,
+  surface: SurfaceType,
+  spec: WheelSpec,
+  riderWeightKg = 90,
+): PressureResult {
+  return calculateTirePressure({
+    riderWeightKg,
+    gearWeightKg: 0,
+    surface,
+    bike: { bikeType, bikeWeightKg: 0, frontWheel: spec, rearWheel: { ...spec } },
+  })
+}
+
+/** Pressure on a surface divided by the tarmac pressure of the very same wheel. */
+function surfaceRatio(
+  surface: SurfaceType,
+  spec: WheelSpec,
+  bikeType: BikeType = 'city',
+  riderWeightKg = 90,
+): number {
+  const onSurface = run(bikeType, surface, spec, riderWeightKg).front.bar
+  const onTarmac = run(bikeType, 'tarmac', spec, riderWeightKg).front.bar
+  return onSurface / onTarmac
+}
+
+
+describe('v2.1 Step 16: discipline landing-impact factor', () => {
+  test('only the three jump disciplines carry an impact multiplier', () => {
+    for (const bikeType of ROLLING_DISCIPLINES) {
+      assert.equal(
+        disciplineImpactFactor(bikeType),
+        1,
+        `${bikeType} must stay pure axle-load physics`,
+      )
+    }
+    for (const bikeType of JUMP_DISCIPLINES) {
+      const factor = disciplineImpactFactor(bikeType)
+      assert.ok(
+        factor >= 1.28 && factor <= 1.35,
+        `${bikeType}: the impact factor must stay in the calibrated 1.28–1.35 band, got ${factor}`,
+      )
+    }
+    // The race case is the one `bmx_race_80` calibrated, so it is the firmest.
+    assert.ok(disciplineImpactFactor('bmx_race') > disciplineImpactFactor('bmx_park'))
+    assert.ok(disciplineImpactFactor('bmx_park') > disciplineImpactFactor('dirt'))
+  })
+
+  test('the impact factor is the only pressure difference of an identical wheel', () => {
+    // 20" / 44 mm casing — the wheel of the `bmx_race_80` benchmark.
+    const spec = wheel(44, 24, '20')
+    const road = run('road', 'tarmac', spec, 80)
+    const bmx = run('bmx_race', 'tarmac', spec, 80)
+
+    // road / touring / cargo share the 0.475 front share, so their identical
+    // wheels must calculate identical pressures — no sneak-in discipline factor.
+    const touring = run('touring', 'tarmac', spec, 80)
+    const cargo = run('cargo', 'tarmac', spec, 80)
+    assert.deepEqual(touring, road, 'a touring frame must not multiply the pressure')
+    assert.deepEqual(cargo, road, 'a cargo frame must not multiply the pressure')
+
+    const factor = disciplineImpactFactor('bmx_race')
+    const frontRatio = bmx.front.bar / road.front.bar
+    const rearRatio = bmx.rear.bar / road.rear.bar
+    assert.ok(
+      Math.abs(frontRatio - factor) <= 0.03,
+      `the BMX front must be ~${factor}× the road one, got ${frontRatio}`,
+    )
+    assert.ok(
+      Math.abs(rearRatio - factor) <= 0.03,
+      `the BMX rear must be the same multiple, got ${rearRatio}`,
+    )
+    assert.ok(bmx.front.bar > road.front.bar, 'a landing needs the firmer casing')
+  })
+})
+
+describe('v2.1 Step 16: width-dependent cobbles & roots', () => {
+  test('cobblestones relieve a narrow road casing and keep a wide casing firm', () => {
+    const narrow = surfaceRatio('cobbles', wheel(25, 19), 'city', 110)
+    const rising = surfaceRatio('cobbles', wheel(29, 19), 'city', 110)
+    const plateau = surfaceRatio('cobbles', wheel(34, 19), 'city', 110)
+    const wide = surfaceRatio('cobbles', wheel(55, 25), 'mtb_trail', 110)
+
+    // 0.84 at a 25 mm casing, rising to the 0.98 tarmac plateau by 34 mm.
+    assert.ok(narrow >= 0.82 && narrow <= 0.87, `a 25 mm casing runs ~0.84× tarmac, got ${narrow}`)
+    assert.ok(rising > narrow, `a 29 mm casing is already recovering: ${narrow} → ${rising}`)
+    assert.ok(plateau >= 0.95 && plateau <= 1, `a 34 mm casing is back on tarmac, got ${plateau}`)
+    // A ~2.6 bar wide-casing target only resolves to one 0.1 bar step (~4 %), so the
+    // wide band is the resolution of the engine output, not a wider tolerance.
+    assert.ok(wide >= 0.95 && wide <= 1.01, `a 55 mm casing keeps its tarmac pressure, got ${wide}`)
+    assert.ok(wide - narrow >= 0.08, `the width relief is the point: ${narrow} → ${wide}`)
+  })
+
+  test('roots relieve a narrow casing further and taper to the wide-casing plateau', () => {
+    const narrow = surfaceRatio('roots', wheel(25, 19), 'mtb_trail', 110)
+    const rising = surfaceRatio('roots', wheel(40, 19), 'mtb_trail', 110)
+    const wide = surfaceRatio('roots', wheel(57, 28), 'mtb_xc', 110)
+
+    assert.ok(narrow >= 0.74 && narrow <= 0.79, `a 25 mm casing runs ~0.76× tarmac, got ${narrow}`)
+    assert.ok(rising >= 0.81 && rising <= 0.85, `a 40 mm casing is mid-transition, got ${rising}`)
+    assert.ok(wide >= 0.84 && wide <= 0.9, `a 57 mm casing keeps ~0.86× tarmac, got ${wide}`)
+    assert.ok(narrow < rising, 'a wide casing hits a root less hard than a narrow one')
+    assert.ok(wide > narrow + 0.05, `the roots relief must be width-dependent: ${narrow} → ${wide}`)
+  })
+
+  test('the relief is spread over the transition and saturates smoothly', () => {
+    // Cobblestones: three well-separated points of the 25 → 34 mm curve, at
+    // pressures high enough (6.6 → 4.9 bar) for the 0.1 bar output step to be
+    // smaller than the difference between them.
+    const cobbles = [25, 29, 34].map((widthMm) =>
+      surfaceRatio('cobbles', wheel(widthMm, 19), 'city', 110),
+    )
+    for (let index = 1; index < cobbles.length; index += 1) {
+      assert.ok(
+        cobbles[index] > cobbles[index - 1],
+        `cobbles must rise with the air chamber: ${cobbles[index - 1]} → ${cobbles[index]}`,
+      )
+    }
+
+    // Roots: the narrow anchor and the mid-transition point once the casing can
+    // bridge a root, i.e. the two ends the curve has to separate.
+    const rootsNarrow = surfaceRatio('roots', wheel(25, 19), 'mtb_trail', 110)
+    const rootsMid = surfaceRatio('roots', wheel(40, 19), 'mtb_trail', 110)
+    assert.ok(rootsMid > rootsNarrow, `roots must rise with the air chamber: ${rootsNarrow} → ${rootsMid}`)
+    assert.ok(rootsMid - rootsNarrow >= 0.03, 'the transition carries a visible relief')
+  })
+})
+
+describe('v2.1 Step 16: smooth reference rim width curve', () => {
+  test('keeps the ETRTO and floatation anchors', () => {
+    assert.ok(Math.abs(referenceRimWidthMm(28) - 19) < 1e-6, '19 mm under a 28 mm casing')
+    assert.ok(Math.abs(referenceRimWidthMm(40) - 23) < 0.15, '23 mm under a 40 mm casing')
+    assert.ok(
+      Math.abs(referenceRimWidthMm(114) - 80) < 0.05,
+      '80 mm under a 114 mm floatation casing',
+    )
+    assert.equal(referenceRimWidthMm(10), referenceRimWidthMm(18), 'below 18 mm the curve is flat')
+  })
+
+  test('is strictly increasing and continuous from 18 mm to 130 mm', () => {
+    let previous = referenceRimWidthMm(18)
+    for (let widthMm = 19; widthMm <= 130; widthMm += 1) {
+      const current = referenceRimWidthMm(widthMm)
+      assert.ok(
+        current > previous,
+        `${widthMm} mm must claim a wider reference rim than ${widthMm - 1} mm`,
+      )
+      assert.ok(current - previous < 1.2, `the ${widthMm - 1} → ${widthMm} mm step must stay small`)
+      previous = current
+    }
+  })
+
+  test('has no derivative kink at the 55 mm and 70 mm hand-off edges', () => {
+    const slopeBefore = (widthMm: number): number =>
+      (referenceRimWidthMm(widthMm) - referenceRimWidthMm(widthMm - 0.01)) / 0.01
+    const slopeAfter = (widthMm: number): number =>
+      (referenceRimWidthMm(widthMm + 0.01) - referenceRimWidthMm(widthMm)) / 0.01
+
+    for (const widthMm of [55, 60, 70]) {
+      const before = slopeBefore(widthMm)
+      const after = slopeAfter(widthMm)
+      const relativeJump = Math.abs(after - before) / Math.max(before, after)
+      assert.ok(
+        relativeJump <= 0.05,
+        `the slope at ${widthMm} mm must not jump: ${before.toFixed(4)} → ${after.toFixed(4)}`,
+      )
+    }
+  })
+})
+
+
