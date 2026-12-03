@@ -39,10 +39,28 @@
   --color-app-border: var(--tg-theme-section-separator-color);
   --color-app-accent: var(--tg-theme-button-color);
   --color-app-accent-text: var(--tg-theme-button-text-color);
+
+  /* Signal tones of the safety badges: mid-saturation so they read on both the
+     light and the dark Telegram palette (always paired with app-text copy). */
+  --color-app-cold: #0ea5e9;
+  --color-app-caution: #f59e0b;
+  --color-app-danger: #ef4444;
+
+  --font-sans: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Roboto, 'Helvetica Neue',
+    Arial, sans-serif;
 }
 
 /* Keeps the overscroll area in the Telegram palette too. */
 body {
   background-color: var(--tg-theme-bg-color);
   color: var(--tg-theme-text-color);
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* The presets strip scrolls horizontally without a visible scrollbar. */
+.no-scrollbar {
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
 }

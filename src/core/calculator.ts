@@ -910,6 +910,35 @@ export function calculateTirePressure(input: CalculationInput): PressureResult {
   }
 }
 
+/** Static axle loads (kg) and the front share `0..1` used by the result gauge. */
+export interface AxleLoadSplit {
+  readonly frontKg: number
+  readonly rearKg: number
+  readonly frontShare: number
+}
+
+/**
+ * Public view of the axle split the engine calculates with — the same masses
+ * (discipline ratio, luggage position, hardtail shift), exposed for display.
+ */
+export function calculateAxleLoadSplit(input: CalculationInput): AxleLoadSplit {
+  const { frontKg, rearKg } = calculateAxleLoads(input)
+  const totalKg = frontKg + rearKg
+  return { frontKg, rearKg, frontShare: totalKg > 0 ? frontKg / totalKg : 0.5 }
+}
+
+/**
+ * Gay-Lussac's law for a sealed tire: the gauge pressure `bar` set at `fromC`
+ * once the air reaches `toC`, `(P + P_atm) × T_to / T_from − P_atm`, rounded
+ * like every other bar figure.
+ */
+export function pressureAfterTemperatureChange(bar: number, fromC: number, toC: number): number {
+  const shifted =
+    (bar + ATMOSPHERIC_PRESSURE_BAR) * ((toC + KELVIN_OFFSET) / (fromC + KELVIN_OFFSET)) -
+    ATMOSPHERIC_PRESSURE_BAR
+  return roundBar(Math.max(0, shifted))
+}
+
 /**
  * Splits rider + bike and luggage over the two axles.
  *

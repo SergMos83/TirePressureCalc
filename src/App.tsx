@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import CalculatorForm from '@/components/CalculatorForm'
+import QuickPresetsBar from '@/components/QuickPresetsBar'
 import ResultDisplay from '@/components/ResultDisplay'
+import { NativeSelect } from '@/components/form/controls'
+import { applyQuickPreset } from '@/core/quickPresets'
 import { FEEDBACK_BOT_URL } from '@/core/appInfo'
 import { calculateTirePressure } from '@/core/calculator'
 import {
@@ -32,16 +35,15 @@ import type {
 
 // Colors come from the Telegram palette (`--tg-theme-*`, see `index.css`) with
 // desktop fallbacks, so the app follows the client's light/dark theme.
-const CONTROL_CLASS = 'w-full rounded border border-app-border bg-app-surface p-2 text-app-text'
 const BUTTON_CLASS =
-  'flex-1 rounded border border-app-border bg-app-surface p-2 text-sm text-app-text active:opacity-80'
+  'min-h-11 flex-1 rounded-xl border border-app-border bg-app-bg px-2 text-sm text-app-text active:opacity-80'
 const COMPACT_BUTTON_CLASS =
-  'flex-1 rounded border border-app-border bg-app-surface px-2 py-1 text-xs text-app-text active:opacity-80'
+  'min-h-9 flex-1 rounded-lg border border-app-border bg-app-bg px-2 text-xs text-app-text active:opacity-80'
 /** "Обновить" gets the accent fill while the form differs from the preset. */
 const COMPACT_UPDATE_BUTTON_CLASS =
-  'flex-1 rounded border border-app-accent bg-app-accent px-2 py-1 text-xs font-medium text-app-accent-text active:opacity-80'
+  'min-h-9 flex-1 rounded-lg border border-app-accent bg-app-accent px-2 text-xs font-semibold text-app-accent-text active:opacity-80'
 const COMPACT_DANGER_BUTTON_CLASS =
-  'flex-1 rounded border border-red-500/60 bg-app-surface px-2 py-1 text-xs text-red-500 active:opacity-80'
+  'min-h-9 flex-1 rounded-lg border border-app-danger/50 bg-app-bg px-2 text-xs text-app-danger active:opacity-80'
 /** Footer feedback link: quiet by design, so it never competes with the form CTA. */
 const FEEDBACK_LINK_CLASS =
   'rounded px-2 py-1 text-xs text-app-muted underline underline-offset-2 active:opacity-70'
@@ -227,16 +229,22 @@ function App() {
   return (
     <main className="mx-auto flex min-h-screen w-full max-w-md flex-col gap-4 bg-app-bg p-4 text-app-text">
       <header className="flex flex-col gap-1">
-        <h1 className="text-lg font-semibold">Давление в покрышках</h1>
-        <p className="text-xs text-app-muted">
-          Расчёт по весу и покрышке — точная настройка в Pro
-        </p>
+        <h1 className="text-2xl font-bold tracking-tight text-balance">Давление в покрышках</h1>
+        <p className="text-sm text-app-muted">Расчёт по весу и покрышке — точная настройка в Pro</p>
       </header>
 
-      <section className="flex flex-col gap-2">
-        <select
-          className={CONTROL_CLASS}
-          onChange={(event) => handleSelectBike(event.target.value)}
+      <QuickPresetsBar
+        input={input}
+        onApply={(preset) => handleInputChange(applyQuickPreset(input, preset))}
+      />
+
+      <section
+        aria-label="Мои байки"
+        className="flex flex-col gap-2 rounded-2xl border border-app-border bg-app-surface p-3"
+      >
+        <NativeSelect
+          ariaLabel="Сохранённый байк"
+          onChange={handleSelectBike}
           value={selectedBikeId ?? ''}
         >
           <option value="">Новый / Текущий расчет</option>
@@ -245,7 +253,7 @@ function App() {
               {bike.name}
             </option>
           ))}
-        </select>
+        </NativeSelect>
         <div className="flex gap-2">
           <button className={BUTTON_CLASS} onClick={handleSaveNewBike} type="button">
             Сохранить новый
