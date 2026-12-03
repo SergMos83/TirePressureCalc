@@ -69,4 +69,20 @@
 - Summary: верхний спад tubeless-колокола растянут на 48–66 мм и добавлен гвард-минимум `(1 − discount)/G` (плато объёма 57–63 мм давало рост давления), ответ разработчика = заголовок `FEEDBACK_REPLY_PREFIX` + `copyMessage` (скриншоты без подписи), подсказка МТБ без «+5 %», JSDoc про экстраполяцию `bmx_park`/`dirt` от `bmx_race_80` и калибровку `cobbles` по SRAM.
 - Build: ok (`npm.cmd test` 116/116, lint 0/0 на 35 файлах, `tsc -b` + `vite build` 39 модулей; бенчмарк 14/14, MAE 0.043 bar)
 
+## 2026-12-03 — v2.2 Step 18: UI Polish (Presets, Rim Labels, Unified Wheels, Sticky Bar, Haptics)
+- Files: созданы `src/components/StarIcon.tsx`, `src/components/result/StickyResultBar.tsx`, `src/components/result/pressureFormat.ts`, `src/hooks/useElementVisibility.ts`; изменены `src/components/{QuickPresetsBar,CalculatorForm,ResultDisplay,StarsSupportCard}.tsx`, `src/components/form/{WheelCard,controls}.tsx`, `src/App.tsx`, `src/telegram/webApp.ts`, `src/index.css`, `AGENT_LOG.md`.
+- Summary: верхняя панель — 3 равные колонки (`Шоссе 28` / `Грэвел 40` / `МТБ 2.25"`, Минивело остался в списке дисциплин, `src/core` не тронут), подписи обода «С зацепом (Hooked) / Без зацепа (Hookless)» с amber-подсказкой hookless 5.0 BAR, переключатель «Одинаковые настройки для обоих колёс» с единой карточкой колеса, sticky-мини-бар `bottom-0 z-20` с `IntersectionObserver` на главной карточке результата, SVG-звезда `#F59E0B` вместо ⭐ и нативный хэптика-фолбэк через `window.Telegram.WebApp.HapticFeedback`.
+- Build: ok (`npm.cmd test` 116/116, lint 0 ошибок / 0 предупреждений на 48 файлах, `tsc -b` + `vite build` 52 модуля)
+
+## 2026-12-03 — v2.2 Step 19: Live Result, Larger Steppers & Non-Clipping Rim Labels
+- Files: изменены `src/App.tsx`, `src/components/CalculatorForm.tsx`, `src/components/form/controls.tsx`, `src/components/form/WheelCard.tsx`, `AGENT_LOG.md`.
+- Summary: результат пересчитывается через `useMemo` из текущего состояния (живые hero-карточка и sticky-бар), кнопка «Рассчитать» оставлена как scroll-to-result с `impactOccurred('light')`; − / + увеличены до `56/64 × 48 px` (температуры и массы переведены в одну колонку, иначе степпер не помещается), двухстрочные подписи обода больше не обрезаются (`min-h-[46px] h-auto leading-snug whitespace-normal`).
+- Build: ok (`npm test` 116/116, oxlint 0 ошибок / 0 предупреждений, `tsc -b` + `vite build` 52 модуля)
+
+## 2026-12-03 — v2.2 Step 20: Cargo Distribution Moved to Pro with SVG Card Selector
+- Files: созданы `src/components/form/CargoLoadDiagram.tsx`, `src/components/form/CargoDistributionCards.tsx`; изменены `src/components/form/MassCard.tsx`, `src/components/CalculatorForm.tsx`, `src/App.tsx`, `AGENT_LOG.md`.
+- Summary: «Распределение груза» теперь только в Pro — выпадающий список заменён сеткой карточек `min-h-[78px]` с inline-SVG (`viewBox 0 0 80 48`: колёса/рама/вилка, drop-bar для шоссе/грэвела/циклокросса, точка для МТБ/флэта, каргобайк с колёсами r=8 и корзинами) и подсветкой зоны акцентом `var(--tg-theme-button-color, #2563eb)` + `selectionChanged()`; Basic скрывает выбор и считает с дефолтом дисциплины.
+- Build: ok (`npm test` 116/116, oxlint 0/0, `tsc -b` + `vite build` 54 модуля, разовая SSR-проба 16/16)
+
+
 

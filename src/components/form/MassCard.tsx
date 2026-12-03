@@ -1,5 +1,4 @@
 import {
-  LUGGAGE_DISTRIBUTION_OPTIONS,
   MAX_BIKE_WEIGHT_KG,
   MAX_LUGGAGE_WEIGHT_KG,
   MAX_RIDER_WEIGHT_KG,
@@ -7,14 +6,19 @@ import {
   MIN_LUGGAGE_WEIGHT_KG,
   MIN_RIDER_WEIGHT_KG,
 } from '@/core/defaults'
-import { CARD_CLASS, GROUP_TITLE_CLASS, NumberField, SelectField } from './controls'
-import type { LuggageDistribution } from '@/types/calculator'
+import CargoDistributionCards from './CargoDistributionCards'
+import { CARD_CLASS, GROUP_TITLE_CLASS, NumberField } from './controls'
+import type { BikeType, LuggageDistribution } from '@/types/calculator'
 
 interface MassCardProps {
   riderWeightKg: number
   bikeWeightKg: number
   gearWeightKg: number
   luggageDistribution: LuggageDistribution
+  /** Drives the frame/handlebar flavour of the cargo card icons. */
+  bikeType: BikeType
+  /** The cargo-position cards are a Pro control; Basic mode keeps the default. */
+  isProMode: boolean
   onRiderWeightChange: (kg: number) => void
   onBikeWeightChange: (kg: number) => void
   onGearWeightChange: (kg: number) => void
@@ -27,6 +31,8 @@ export default function MassCard({
   bikeWeightKg,
   gearWeightKg,
   luggageDistribution,
+  bikeType,
+  isProMode,
   onRiderWeightChange,
   onBikeWeightChange,
   onGearWeightChange,
@@ -76,13 +82,12 @@ export default function MassCard({
           value={gearWeightKg}
         />
       </div>
-      {/* The position of the load only matters once there is luggage to place. */}
-      {gearWeightKg > 0 && (
-        <SelectField
-          id="luggage-distribution"
-          label="Распределение груза"
+      {/* The position of the load only matters in Pro mode, and only once there
+          is luggage to place; Basic mode calculates with the discipline default. */}
+      {isProMode && gearWeightKg > 0 && (
+        <CargoDistributionCards
+          bikeType={bikeType}
           onChange={onLuggageDistributionChange}
-          options={LUGGAGE_DISTRIBUTION_OPTIONS}
           value={luggageDistribution}
         />
       )}

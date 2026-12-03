@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import {
   CALCULATOR_MODE_OPTIONS,
   MTB_SUSPENSION_OPTIONS,
@@ -34,6 +34,7 @@ import {
   PillField,
   SegmentedField,
   SelectField,
+  SwitchField,
   TireWidthField,
 } from './form/controls'
 import type {
@@ -54,9 +55,12 @@ import type {
  * Two modes share one form: **Базовый** edits a single wheel setup (every tire
  * edit is mirrored into `frontWheel` and `rearWheel`) and offers the five core
  * disciplines, while **Pro** adds the ride priority toggle, the ambient
- * temperatures, the rim-inflation switch, the MTB frame-type toggle and an
- * independent card per wheel. The mode is a presentation flag only: all math
- * stays in `@/core/calculator`, all state transitions in `@/core/inputState`.
+ * temperatures, the rim-inflation switch, the cargo-position cards, the MTB
+ * frame-type toggle and the wheel configuration — one unified card while
+ * `"Одинаковые настройки для обоих колёс"` is on, and an independent card per
+ * wheel once it is switched off. The mode is
+ * a presentation flag only: all math stays in `@/core/calculator`, all state
+ * transitions in `@/core/inputState`.
  *
  * The form is controlled: every edit is reported through `onChange` as a new
  * immutable `CalculationInput`.
@@ -90,6 +94,21 @@ export default function CalculatorForm({
   // `null` for every non-MTB discipline: only XC / trail / enduro / DH have a frame choice.
   const mtbSuspension = resolveMtbSuspension(bikeType, value.mtbSuspension)
 
+  // "Одинаковые настройки для обоих колёс": the switch follows the data (on while
+  // the wheels match) unless the user taps it. Only a *departure* from the matched
+  // state re-derives it — an asymmetric preset then shows both cards instead of
+  // hiding the rear wheel behind a stale "same setup" flag.
+  const wheelsMatch = areWheelsIdentical(frontWheel, rearWheel)
+  const [sameSetupChoice, setSameSetupChoice] = useState<boolean | null>(null)
+  const [lastWheelsMatch, setLastWheelsMatch] = useState(wheelsMatch)
+  if (wheelsMatch !== lastWheelsMatch) {
+    setLastWheelsMatch(wheelsMatch)
+    if (!wheelsMatch) {
+      setSameSetupChoice(null)
+    }
+  }
+  const sameWheelSetup = sameSetupChoice ?? wheelsMatch
+
   const updateBike = (patch: Partial<CalculationInput['bike']>) => {
     onChange({ ...value, bike: { ...value.bike, ...patch } })
   }
@@ -118,7 +137,14 @@ export default function CalculatorForm({
       return
     }
     triggerHapticSelection()
-    onChange(applyModeSwitch(value, nextProMode))
+    const nextInput = applyModeSwitch(value, nextProMode)
+    // The cargo-position cards are a Pro control too: Basic mode falls back to
+    // the discipline default instead of calculating with a hidden distribution.
+    onChange(
+      nextProMode
+        ? nextInput
+        : { ...nextInput, luggageDistribution: getDefaultLuggageDistribution(bikeType) },
+    )
   }
 
   /** A discipline change brings its own wheels (fat: 100 mm tire / 80 mm rim). */
@@ -166,6 +192,15 @@ export default function CalculatorForm({
     onChange(syncRearWheelToFront(value))
   }
 
+  /** The unified card edits the front spec, so the rear wheel adopts it at once. */
+  const handleSameSetupChange = (nextSameSetup: boolean) => {
+    triggerHapticSelection()
+    setSameSetupChoice(nextSameSetup)
+    if (nextSameSetup) {
+      onChange(syncRearWheelToFront(value))
+    }
+  }
+
   return (
     <form
       className="flex flex-col gap-4"
@@ -182,8 +217,10 @@ export default function CalculatorForm({
       />
 
       <MassCard
+        bikeType={bikeType}
         bikeWeightKg={value.bike.bikeWeightKg}
         gearWeightKg={value.gearWeightKg}
+        isProMode={isProMode}
         luggageDistribution={luggageDistribution}
         onBikeWeightChange={(bikeWeightKg) => updateBike({ bikeWeightKg })}
         onGearWeightChange={(gearWeightKg) => onChange({ ...value, gearWeightKg })}
@@ -282,7 +319,8 @@ export default function CalculatorForm({
             </p>
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
+          {/* One column: the enlarged − / + buttons need the full bar width. */}
+          <div className="flex flex-col gap-3">
             <NumberField
               allowNegative
               id="inflation-temp"
@@ -307,51 +345,63 @@ export default function CalculatorForm({
             />
           </div>
 
-          <div className="flex flex-col gap-1.5">
-            <button
-              aria-checked={proSettings.estimateRimInflation}
-              className="flex min-h-11 items-center justify-between gap-3 text-left text-sm text-app-text"
-              onClick={() => handleEstimateRimInflationChange(!proSettings.estimateRimInflation)}
-              role="switch"
-              type="button"
-            >
-              <span>Учитывать раздутие от обода</span>
-              <span
-                aria-hidden="true"
-                className={
-                  proSettings.estimateRimInflation
-                    ? 'flex h-7 w-12 shrink-0 items-center justify-end rounded-full bg-app-accent p-0.5'
-                    : 'flex h-7 w-12 shrink-0 items-center justify-start rounded-full border border-app-border bg-app-bg p-0.5'
-                }
-              >
-                <span className="size-6 rounded-full bg-app-surface shadow" />
-              </span>
-            </button>
-            <p className={HINT_CLASS}>
-              {proSettings.estimateRimInflation
+          <SwitchField
+            checked={proSettings.estimateRimInflation}
+            hint={
+              proSettings.estimateRimInflation
                 ? 'Ширина на ободе = номинал + поправка на внутр. ширину обода'
-                : 'Используется фактический замер ширины — поправка на обод отключена'}
-            </p>
-          </div>
+                : 'Используется фактический замер ширины — поправка на обод отключена'
+            }
+            label="Учитывать раздутие от обода"
+            onChange={handleEstimateRimInflationChange}
+          />
 
-          <WheelCard
-            onTireWidthUnitChange={onTireWidthUnitChange}
-            onWheelChange={(patch) => updateWheel('front', patch)}
-            position="front"
-            showUnitToggle
-            tireWidthUnit={tireWidthUnit}
-            title="Переднее колесо"
-            wheel={frontWheel}
+          <div className="h-px bg-app-border" />
+
+          <SwitchField
+            checked={sameWheelSetup}
+            hint={
+              sameWheelSetup
+                ? 'Ширина, обод и каркас применяются сразу к обоим колёсам'
+                : 'Переднее и заднее колесо настраиваются отдельно'
+            }
+            label="Одинаковые настройки для обоих колёс"
+            onChange={handleSameSetupChange}
           />
-          <WheelCard
-            onCopyFromFront={handleCopyFrontToRear}
-            onTireWidthUnitChange={onTireWidthUnitChange}
-            onWheelChange={(patch) => updateWheel('rear', patch)}
-            position="rear"
-            tireWidthUnit={tireWidthUnit}
-            title="Заднее колесо"
-            wheel={rearWheel}
-          />
+
+          {sameWheelSetup ? (
+            <WheelCard
+              badgeLabel="П + З"
+              onTireWidthUnitChange={onTireWidthUnitChange}
+              onWheelChange={updateBothWheels}
+              position="front"
+              showUnitToggle
+              tireWidthUnit={tireWidthUnit}
+              title="Переднее и заднее колесо"
+              wheel={frontWheel}
+            />
+          ) : (
+            <>
+              <WheelCard
+                onTireWidthUnitChange={onTireWidthUnitChange}
+                onWheelChange={(patch) => updateWheel('front', patch)}
+                position="front"
+                showUnitToggle
+                tireWidthUnit={tireWidthUnit}
+                title="Переднее колесо"
+                wheel={frontWheel}
+              />
+              <WheelCard
+                onCopyFromFront={handleCopyFrontToRear}
+                onTireWidthUnitChange={onTireWidthUnitChange}
+                onWheelChange={(patch) => updateWheel('rear', patch)}
+                position="rear"
+                tireWidthUnit={tireWidthUnit}
+                title="Заднее колесо"
+                wheel={rearWheel}
+              />
+            </>
+          )}
         </section>
       )}
 
@@ -364,4 +414,22 @@ export default function CalculatorForm({
       </button>
     </form>
   )
+}
+
+/** Both wheels carry the same spec (numbers with a 1/1000 tolerance). */
+function areWheelsIdentical(frontWheel: WheelSpec, rearWheel: WheelSpec): boolean {
+  return (
+    frontWheel.diameter === rearWheel.diameter &&
+    frontWheel.tubeType === rearWheel.tubeType &&
+    frontWheel.rimType === rearWheel.rimType &&
+    frontWheel.rimMaterial === rearWheel.rimMaterial &&
+    frontWheel.casingType === rearWheel.casingType &&
+    isSameNumber(frontWheel.tireWidthMm, rearWheel.tireWidthMm) &&
+    isSameNumber(frontWheel.rimInnerWidthMm, rearWheel.rimInnerWidthMm)
+  )
+}
+
+/** Ignores floating-point noise left by the mm ⇄ inch conversion. */
+function isSameNumber(current: number, other: number): boolean {
+  return Math.abs(current - other) < 0.001
 }

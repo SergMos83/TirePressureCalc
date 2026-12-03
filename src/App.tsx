@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import CalculatorForm from '@/components/CalculatorForm'
 import QuickPresetsBar from '@/components/QuickPresetsBar'
 import ResultDisplay from '@/components/ResultDisplay'
 import { NativeSelect } from '@/components/form/controls'
+import StickyResultBar from '@/components/result/StickyResultBar'
 import { applyQuickPreset } from '@/core/quickPresets'
 import { FEEDBACK_BOT_URL } from '@/core/appInfo'
 import { calculateTirePressure } from '@/core/calculator'
@@ -13,8 +14,15 @@ import {
   resolveMtbSuspension,
 } from '@/core/defaults'
 import { hasUnsavedPresetChanges, resolveProSettings } from '@/core/inputState'
+import { useElementVisibility } from '@/hooks/useElementVisibility'
 import { loadUserData, saveUserData } from '@/services/storage'
-import { initTelegramWebApp, openTelegramLink, triggerHapticNotification } from '@/telegram/webApp'
+import {
+  initTelegramWebApp,
+  openTelegramLink,
+  triggerHapticImpact,
+  triggerHapticNotification,
+  triggerHapticSelection,
+} from '@/telegram/webApp'
 import type {
   BikeProfile,
   BikeSetup,
@@ -51,9 +59,15 @@ const FEEDBACK_LINK_CLASS =
 function App() {
   const [userData, setUserData] = useState<UserStorageSchema>(DEFAULT_USER_STORAGE)
   const [input, setInput] = useState<CalculationInput>(() => createDefaultInput())
-  const [result, setResult] = useState<PressureResult | null>(null)
+  // The result is derived, never stored: every weight / width / preset edit
+  // recomputes the pressures, so the hero card and the sticky mini-bar always
+  // show the numbers of the setup currently on screen.
+  const result = useMemo<PressureResult>(() => calculateTirePressure(input), [input])
   // The result is rendered above the submit button, so it can be scrolled into view.
   const resultRef = useRef<HTMLDivElement | null>(null)
+  // The hero card itself: while it is on screen the sticky mini-bar stays hidden.
+  const resultCardRef = useRef<HTMLDivElement | null>(null)
+  const isResultCardVisible = useElementVisibility(resultCardRef)
 
   // Telegram SDK must be initialized outside of the render phase.
   useEffect(() => {
@@ -92,24 +106,40 @@ function App() {
 
   const handleInputChange = (next: CalculationInput) => {
     setInput(next)
-    // A result for the previous input would be misleading.
-    setResult(null)
   }
 
+  /**
+   * The result is already live, so the CTA only brings the card into view. The
+   * card is long, hence `block: 'start'`: the tap always gives visible feedback,
+   * even when the card is already partially on screen.
+   */
+  const scrollToResult = () => {
+    requestAnimationFrame(() => {
+      resultRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    })
+  }
+
+  /**
+   * Primary CTA. The numbers are recalculated on every edit, so the tap is a
+   * navigation action: a light impact confirms it and the result card scrolls
+   * into view for users who look for a "calculate" button.
+   */
   const handleSubmit = () => {
-    setResult(calculateTirePressure(input))
-    // Tactile confirmation that the result on screen is fresh.
-    triggerHapticNotification('success')
+    triggerHapticImpact('light')
     // Persists riderWeightKg along with the unchanged preferredUnit and lastSelectedBikeId.
     persistUserData({ ...userData, riderWeightKg: input.riderWeightKg })
-    // The result sits above the button: bring it into view once the commit has painted.
-    requestAnimationFrame(() => {
-      resultRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
-    })
+    scrollToResult()
+  }
+
+  /** Sticky mini-bar tap: the same jump the submit button performs. */
+  const handleStickyResultTap = () => {
+    triggerHapticSelection()
+    scrollToResult()
   }
 
   const handleToggleUnit = () => {
     const nextUnit: PressureUnit = unit === 'bar' ? 'psi' : 'bar'
+    triggerHapticSelection()
     persistUserData({ ...userData, preferredUnit: nextUnit })
   }
 
@@ -122,8 +152,6 @@ function App() {
   }
 
   const handleSelectBike = (selectedId: string) => {
-    setResult(null)
-
     if (selectedId === '') {
       setInput(createDefaultInput(input.riderWeightKg))
       persistUserData({ ...userData, lastSelectedBikeId: null })
@@ -210,7 +238,6 @@ function App() {
 
   const handleReset = () => {
     setInput(createDefaultInput())
-    setResult(null)
     persistUserData({
       ...userData,
       riderWeightKg: DEFAULT_INPUT.riderWeightKg,
@@ -296,17 +323,20 @@ function App() {
         tireWidthUnit={tireWidthUnit}
         value={input}
       >
-        {result !== null && (
-          <div className="scroll-mt-4" ref={resultRef}>
-            <ResultDisplay
-              input={input}
-              onToggleUnit={handleToggleUnit}
-              result={result}
-              unit={unit}
-            />
-          </div>
-        )}
+        <div className="scroll-mt-4" ref={resultRef}>
+          <ResultDisplay
+            cardRef={resultCardRef}
+            input={input}
+            onToggleUnit={handleToggleUnit}
+            result={result}
+            unit={unit}
+          />
+        </div>
       </CalculatorForm>
+
+      {!isResultCardVisible && (
+        <StickyResultBar onTap={handleStickyResultTap} result={result} unit={unit} />
+      )}
 
       <footer className="mt-auto flex justify-center pt-2">
         <button className={FEEDBACK_LINK_CLASS} onClick={handleOpenFeedback} type="button">
@@ -340,12 +370,15 @@ function createInputFromUserData(data: UserStorageSchema): CalculationInput {
 
 /** A preset stores the whole form state, so selecting it restores every field. */
 function createInputFromBike(bike: BikeProfile): CalculationInput {
+  const proSettings = resolveProSettings(bike)
   return {
     riderWeightKg: bike.riderWeightKg,
     gearWeightKg: bike.gearWeightKg,
     surface: bike.surface,
-    luggageDistribution: bike.luggageDistribution,
-    ...resolveProSettings(bike),
+    // The cargo-position selector is a Pro control, so a Basic-mode preset
+    // calculates with the discipline default instead of a hidden choice.
+    luggageDistribution: proSettings.isProMode ? bike.luggageDistribution : undefined,
+    ...proSettings,
     mtbSuspension: resolveMtbSuspension(bike.bikeType, bike.mtbSuspension) ?? undefined,
     bike: toBikeSetup(bike),
   }

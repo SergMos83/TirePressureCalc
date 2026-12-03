@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type Ref } from 'react'
 import StarsSupportCard from '@/components/StarsSupportCard'
+import { PRESSURE_UNIT_LABELS as UNIT_LABELS, formatPressure } from '@/components/result/pressureFormat'
 import AxleSplitGauge from '@/components/result/AxleSplitGauge'
 import StatusBadge from '@/components/result/StatusBadge'
 import TireCrossSection from '@/components/result/TireCrossSection'
@@ -7,7 +8,11 @@ import { calculateAxleLoadSplit, effectiveMaximumPressureBar } from '@/core/calc
 import { resolveProSettings } from '@/core/inputState'
 import { formatCalculationSummary } from '@/core/shareSummary'
 import { buildThermalAlerts } from '@/core/thermalAlerts'
-import { copyTextToClipboard, triggerHapticNotification } from '@/telegram/webApp'
+import {
+  copyTextToClipboard,
+  triggerHapticImpact,
+  triggerHapticNotification,
+} from '@/telegram/webApp'
 import type { CalculationInput, PressureResult, PressureUnit } from '@/types/calculator'
 
 /**
@@ -25,11 +30,8 @@ interface ResultDisplayProps {
   /** Form input — used only to explain the numbers (goal, temperatures). */
   input: CalculationInput
   onToggleUnit: () => void
-}
-
-const UNIT_LABELS: Record<PressureUnit, string> = {
-  bar: 'BAR',
-  psi: 'PSI',
+  /** The hero card itself, so the screen can watch it (sticky mini-bar). */
+  cardRef?: Ref<HTMLDivElement>
 }
 
 const UNIT_ORDER: readonly PressureUnit[] = ['bar', 'psi']
@@ -56,7 +58,13 @@ const COPY_BUTTON_TONE_CLASS: Record<CopyState, string> = {
   failed: 'border-app-danger/50 text-app-danger',
 }
 
-export default function ResultDisplay({ result, unit, input, onToggleUnit }: ResultDisplayProps) {
+export default function ResultDisplay({
+  result,
+  unit,
+  input,
+  onToggleUnit,
+  cardRef,
+}: ResultDisplayProps) {
   // Hooks run before the "no result" early return; the feedback remembers its
   // result, so a fresh calculation never inherits the "Скопировано" label.
   const [copyFeedback, setCopyFeedback] = useState<CopyFeedback | null>(null)
@@ -86,6 +94,8 @@ export default function ResultDisplay({ result, unit, input, onToggleUnit }: Res
     copyFeedback !== null && copyFeedback.result === result ? copyFeedback.status : 'idle'
 
   const handleCopy = () => {
+    // The tap itself gets a light impact; the outcome is confirmed below.
+    triggerHapticImpact('light')
     void copyTextToClipboard(summary).then((copied) => {
       setCopyFeedback({ status: copied ? 'copied' : 'failed', result })
       triggerHapticNotification(copied ? 'success' : 'warning')
@@ -104,7 +114,10 @@ export default function ResultDisplay({ result, unit, input, onToggleUnit }: Res
 
   return (
     <section aria-labelledby="result-title" className="flex flex-col gap-3">
-      <div className="flex flex-col gap-4 rounded-3xl border-2 border-app-accent bg-app-surface p-4 shadow-sm">
+      <div
+        className="flex flex-col gap-4 rounded-3xl border-2 border-app-accent bg-app-surface p-4 shadow-sm"
+        ref={cardRef}
+      >
         <div className="flex items-center justify-between gap-2">
           <h2 className="text-xs font-semibold tracking-wider text-app-muted uppercase" id="result-title">
             Рекомендуемое давление
@@ -274,12 +287,4 @@ function formatInflation(
 
 function formatTemperatureC(temperatureC: number): string {
   return `${temperatureC > 0 ? '+' : ''}${temperatureC}`
-}
-
-/** bar keeps 1 decimal above 1 bar (2 for floatation pressures), psi is an integer. */
-function formatPressure(bar: number, psi: number, unit: PressureUnit): string {
-  if (unit === 'psi') {
-    return String(Math.round(psi))
-  }
-  return Math.abs(bar) < 1 ? bar.toFixed(2) : bar.toFixed(1)
 }

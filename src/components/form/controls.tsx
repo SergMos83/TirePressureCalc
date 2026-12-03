@@ -38,9 +38,9 @@ export const LABEL_CLASS = 'text-sm text-app-muted'
 export const HINT_CLASS = 'text-xs leading-relaxed text-app-muted text-pretty'
 
 const STEPPER_SHELL_CLASS =
-  'flex h-11 min-w-0 items-stretch overflow-hidden rounded-xl border border-app-border bg-app-bg focus-within:border-app-accent'
+  'flex min-h-12 min-w-0 items-stretch overflow-hidden rounded-xl border border-app-border bg-app-bg focus-within:border-app-accent'
 const STEPPER_BUTTON_CLASS =
-  'grid w-11 shrink-0 place-items-center text-xl leading-none text-app-text transition-colors active:bg-app-accent active:text-app-accent-text'
+  'grid min-h-[48px] min-w-[56px] shrink-0 place-items-center px-1 text-xl leading-none font-semibold text-app-text transition-colors active:bg-app-accent active:text-app-accent-text sm:min-w-[64px]'
 const STEPPER_INPUT_CLASS =
   'w-full min-w-0 bg-transparent text-center text-lg font-semibold tabular-nums text-app-text outline-none'
 
@@ -55,7 +55,7 @@ interface StepperShellProps {
   children: ReactNode
 }
 
-/** `[ − | value unit | + ]` pill with a 44 px touch height. */
+/** `[ − | value unit | + ]` pill with 48 px tall, finger-sized buttons. */
 function StepperShell({ label, unit, onDecrement, onIncrement, children }: StepperShellProps) {
   return (
     <div className={STEPPER_SHELL_CLASS}>
@@ -160,12 +160,14 @@ export function NumberField({
   )
 
   if (layout === 'row') {
+    // The 56 px buttons need the whole bar on a phone, so the label moves above
+    // the stepper there and only sits on the left from `sm` up.
     return (
-      <div className="flex items-center justify-between gap-3">
+      <div className="flex flex-col gap-1.5 sm:flex-row sm:items-center sm:justify-between sm:gap-3">
         <label className="min-w-0 text-sm text-app-text" htmlFor={id}>
           {label}
         </label>
-        <div className="w-44 shrink-0">{stepper}</div>
+        <div className="w-full sm:w-60 sm:shrink-0">{stepper}</div>
       </div>
     )
   }
@@ -238,7 +240,7 @@ export function TireWidthField({
     if (nextUnit === unit) {
       return
     }
-    triggerHapticImpact('light')
+    triggerHapticSelection()
     onUnitChange(nextUnit)
   }
 
@@ -365,7 +367,11 @@ export function PillField<TValue extends string>({
   return (
     <fieldset className="flex min-w-0 flex-col gap-1.5">
       <legend className={`${LABEL_CLASS} mb-1.5`}>{label}</legend>
-      <div className={columns === 3 ? 'grid grid-cols-3 gap-2' : 'grid grid-cols-2 gap-2'}>
+      <div
+        className={
+          columns === 3 ? 'grid grid-cols-3 items-stretch gap-2' : 'grid grid-cols-2 items-stretch gap-2'
+        }
+      >
         {options.map((option) => {
           const isActive = option.value === value
           return (
@@ -373,8 +379,8 @@ export function PillField<TValue extends string>({
               aria-pressed={isActive}
               className={
                 isActive
-                  ? 'min-h-11 rounded-xl border border-app-accent bg-app-accent px-3 py-2 text-sm leading-tight font-semibold text-app-accent-text'
-                  : 'min-h-11 rounded-xl border border-app-border bg-app-bg px-3 py-2 text-sm leading-tight text-app-text active:opacity-70'
+                  ? 'min-h-[46px] h-auto rounded-xl border border-app-accent bg-app-accent px-2.5 py-2 text-sm leading-snug font-semibold whitespace-normal break-words text-app-accent-text'
+                  : 'min-h-[46px] h-auto rounded-xl border border-app-border bg-app-bg px-2.5 py-2 text-sm leading-snug whitespace-normal break-words text-app-text active:opacity-70'
               }
               key={option.value}
               onClick={() => handleSelect(option.value)}
@@ -386,6 +392,42 @@ export function PillField<TValue extends string>({
         })}
       </div>
     </fieldset>
+  )
+}
+
+interface SwitchFieldProps {
+  label: string
+  checked: boolean
+  /** Explains the current state; rendered under the switch when provided. */
+  hint?: string
+  onChange: (next: boolean) => void
+}
+
+/** Label + iOS-style switch (rim-inflation estimate, unified wheel setup). */
+export function SwitchField({ label, checked, hint, onChange }: SwitchFieldProps) {
+  return (
+    <div className="flex flex-col gap-1.5">
+      <button
+        aria-checked={checked}
+        className="flex min-h-11 items-center justify-between gap-3 text-left text-sm text-app-text"
+        onClick={() => onChange(!checked)}
+        role="switch"
+        type="button"
+      >
+        <span className="min-w-0">{label}</span>
+        <span
+          aria-hidden="true"
+          className={
+            checked
+              ? 'flex h-7 w-12 shrink-0 items-center justify-end rounded-full bg-app-accent p-0.5'
+              : 'flex h-7 w-12 shrink-0 items-center justify-start rounded-full border border-app-border bg-app-bg p-0.5'
+          }
+        >
+          <span className="size-6 rounded-full bg-app-surface shadow" />
+        </span>
+      </button>
+      {hint !== undefined && <p className={HINT_CLASS}>{hint}</p>}
+    </div>
   )
 }
 

@@ -56,11 +56,3 @@ body {
   color: var(--tg-theme-text-color);
   -webkit-tap-highlight-color: transparent;
 }
-
-/* The presets strip scrolls horizontally without a visible scrollbar. */
-.no-scrollbar {
-  scrollbar-width: none;
-}
-.no-scrollbar::-webkit-scrollbar {
-  display: none;
-}

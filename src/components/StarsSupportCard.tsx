@@ -1,4 +1,5 @@
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
+import StarIcon from '@/components/StarIcon'
 import {
   STARS_MAX_AMOUNT,
   STARS_MIN_AMOUNT,
@@ -11,25 +12,37 @@ import type { StarsDonationOutcome } from '@/types/stars'
 /**
  * Telegram Stars support block shown under the result card.
  *
- * Three preset tiers (1 ⭐️ as a thank-you, 26 ⭐️ and 29 ⭐️ in honour of the two
+ * Three preset tiers (1 star as a thank-you, 26 and 29 in honour of the two
  * most common wheel sizes) plus a toggleable custom amount. Every outcome — no
  * backend yet, offline handler, desktop browser, cancelled or paid — is rendered
  * as one calm inline line, never as an `alert()` or an unhandled rejection.
+ * The star is an inline SVG (`@/components/StarIcon`), so it looks identical on
+ * every platform instead of following the system emoji font.
  */
 
 /** Cycling-themed tiers: 26" / 29" are the classic MTB wheel diameters. */
 const PRESET_STAR_AMOUNTS: readonly number[] = [1, 26, 29]
+
+/** Keeps the icon on the text baseline inside a sentence. */
+const INLINE_STAR_CLASS = 'inline size-4 align-text-bottom'
 
 /** Banner kind: a donation outcome, or a locally validated amount. */
 type StarsFeedback = StarsDonationOutcome | 'invalid_amount'
 
 interface FeedbackView {
   tone: 'neutral' | 'error' | 'success'
-  text: string
+  text: ReactNode
 }
 
 const FEEDBACK_VIEWS: Record<StarsFeedback, FeedbackView> = {
-  paid: { tone: 'success', text: 'Спасибо за поддержку проекта! ⭐️' },
+  paid: {
+    tone: 'success',
+    text: (
+      <>
+        Спасибо за поддержку проекта! <StarIcon className={INLINE_STAR_CLASS} />
+      </>
+    ),
+  },
   cancelled: { tone: 'neutral', text: 'Оплата отменена — звёзды не списаны.' },
   pending: { tone: 'neutral', text: 'Платёж обрабатывается — окно оплаты ещё открыто.' },
   failed: { tone: 'error', text: 'Оплата не прошла. Попробуйте ещё раз.' },
@@ -48,7 +61,12 @@ const FEEDBACK_VIEWS: Record<StarsFeedback, FeedbackView> = {
   },
   invalid_amount: {
     tone: 'error',
-    text: `Введите целое число от ${STARS_MIN_AMOUNT} до ${STARS_MAX_AMOUNT} ⭐️.`,
+    text: (
+      <>
+        Введите целое число от {STARS_MIN_AMOUNT} до {STARS_MAX_AMOUNT}{' '}
+        <StarIcon className={INLINE_STAR_CLASS} />.
+      </>
+    ),
   },
 }
 
@@ -130,7 +148,14 @@ export default function StarsSupportCard() {
             onClick={() => donate(amountStars)}
             type="button"
           >
-            {pendingAmount === amountStars ? '…' : `${amountStars} ⭐️`}
+            {pendingAmount === amountStars ? (
+              '…'
+            ) : (
+              <span className="inline-flex items-center justify-center gap-1">
+                {amountStars}
+                <StarIcon />
+              </span>
+            )}
           </button>
         ))}
       </div>

@@ -12,6 +12,8 @@ import type { RimType, TireWidthUnit, WheelPosition, WheelSpec } from '@/types/c
 interface WheelCardProps {
   position: WheelPosition
   title: string
+  /** Badge in front of the title; defaults to `П` / `З` of the position. */
+  badgeLabel?: string
   wheel: WheelSpec
   tireWidthUnit: TireWidthUnit
   onTireWidthUnitChange: (unit: TireWidthUnit) => void
@@ -20,11 +22,14 @@ interface WheelCardProps {
   onCopyFromFront?: () => void
 }
 
-/** Pill-sized rim profile labels (the long ETRTO names live in the select list). */
+/** Two-column rim profile buttons with plain-language captions. */
 const RIM_TYPE_PILL_OPTIONS: readonly SelectOption<RimType>[] = [
-  { value: 'hooked', label: 'Hooked' },
-  { value: 'hookless', label: 'Hookless' },
+  { value: 'hooked', label: 'С зацепом (Hooked)' },
+  { value: 'hookless', label: 'Без зацепа (Hookless)' },
 ]
+
+/** ETRTO safety note: a hookless bead can only hold a limited pressure. */
+const HOOKLESS_HINT = 'Прямые стенки обода — строгий лимит давления до 5.0 BAR (72.5 PSI)'
 
 /**
  * One wheel of the Pro section. The rear card gets `Скопировать с переднего`,
@@ -33,6 +38,7 @@ const RIM_TYPE_PILL_OPTIONS: readonly SelectOption<RimType>[] = [
 export default function WheelCard({
   position,
   title,
+  badgeLabel,
   wheel,
   tireWidthUnit,
   onTireWidthUnitChange,
@@ -46,15 +52,15 @@ export default function WheelCard({
         <h3 className="flex items-center gap-2 text-sm font-semibold text-app-text">
           <span
             aria-hidden="true"
-            className="grid size-6 place-items-center rounded-md bg-app-accent text-xs font-bold text-app-accent-text"
+            className="grid h-6 min-w-6 shrink-0 place-items-center rounded-md bg-app-accent px-1 text-xs font-bold text-app-accent-text"
           >
-            {position === 'front' ? 'П' : 'З'}
+            {badgeLabel ?? (position === 'front' ? 'П' : 'З')}
           </span>
           {title}
         </h3>
         {onCopyFromFront !== undefined && (
           <button
-            className="min-h-9 shrink-0 rounded-lg border border-app-border bg-app-surface px-2.5 text-xs text-app-text active:opacity-70"
+            className="min-h-9 shrink-0 rounded-lg border border-app-border bg-app-surface px-2.5 py-1.5 text-xs leading-snug whitespace-normal text-app-text active:opacity-70"
             onClick={onCopyFromFront}
             type="button"
           >
@@ -87,13 +93,24 @@ export default function WheelCard({
         unit="мм"
         value={wheel.rimInnerWidthMm}
       />
-      <PillField
-        columns={2}
-        label="Тип обода"
-        onChange={(rimType) => onWheelChange({ rimType })}
-        options={RIM_TYPE_PILL_OPTIONS}
-        value={wheel.rimType}
-      />
+      <div className="flex min-w-0 flex-col gap-1.5">
+        {/*
+          Two-line captions ("С зацепом (Hooked)" / "Без зацепа (Hookless)") wrap
+          instead of clipping on a 360 px screen: the pills grow with the text.
+        */}
+        <PillField
+          columns={2}
+          label="Тип обода"
+          onChange={(rimType) => onWheelChange({ rimType })}
+          options={RIM_TYPE_PILL_OPTIONS}
+          value={wheel.rimType}
+        />
+        {wheel.rimType === 'hookless' && (
+          <p className="rounded-lg bg-app-caution/10 px-2.5 py-1.5 text-xs leading-relaxed text-app-text text-pretty">
+            {HOOKLESS_HINT}
+          </p>
+        )}
+      </div>
       <PillField
         columns={2}
         label="Материал обода"
