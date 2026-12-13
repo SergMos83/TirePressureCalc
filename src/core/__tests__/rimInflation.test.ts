@@ -121,13 +121,15 @@ describe('v2.0 Step 4: rim inflation toggle', () => {
   })
 
   test('3. A wider rim expands the casing, a narrower one pinches it', () => {
-    const narrow = calculate({ front: { tireWidthMm: 40, rimInnerWidthMm: 19 } })
-    const reference = calculate({ front: { tireWidthMm: 40, rimInnerWidthMm: 23 } })
-    const wide = calculate({ front: { tireWidthMm: 40, rimInnerWidthMm: 30 } })
+    // A 33 mm casing: the narrow end of the volume curve, where the rim pinch is
+    // still clearly visible above the 0.1 bar output resolution.
+    const narrow = calculate({ front: { tireWidthMm: 33, rimInnerWidthMm: 19 } })
+    const reference = calculate({ front: { tireWidthMm: 33, rimInnerWidthMm: 21 } })
+    const wide = calculate({ front: { tireWidthMm: 33, rimInnerWidthMm: 30 } })
 
-    expectWidth(narrow.effectiveFrontWidthMm, 38.3, 'narrow rim')
-    expectWidth(reference.effectiveFrontWidthMm, 40, 'reference rim')
-    expectWidth(wide.effectiveFrontWidthMm, 42.9, 'wide rim')
+    expectWidth(narrow.effectiveFrontWidthMm, 32.3, 'narrow rim')
+    expectWidth(reference.effectiveFrontWidthMm, 33.1, 'reference rim')
+    expectWidth(wide.effectiveFrontWidthMm, 36.9, 'wide rim')
 
     // More air volume → less pressure: the clamped pinch is the firmest setup.
     assert.ok(
@@ -158,24 +160,25 @@ describe('v2.0 Step 4: rim inflation toggle', () => {
   })
 
   test('5. The toggle moves the pressure in the expected direction', () => {
-    const estimateWide = calculate({ front: { tireWidthMm: 40, rimInnerWidthMm: 30 } })
+    // A 33 mm casing keeps both directions clearly above the 0.1 bar rounding.
+    const estimateWide = calculate({ front: { tireWidthMm: 33, rimInnerWidthMm: 30 } })
     const caliperWide = calculate({
-      front: { tireWidthMm: 40, rimInnerWidthMm: 30 },
+      front: { tireWidthMm: 33, rimInnerWidthMm: 30 },
       estimateRimInflation: false,
     })
-    // A 30 mm rim balloons a 40 mm casing to ~42.9 mm: without the estimate the
-    // engine works with the narrower 40 mm casing, i.e. a firmer setup.
+    // A 30 mm rim balloons a 33 mm casing to ~36.9 mm: without the estimate the
+    // engine works with the narrower 33 mm casing, i.e. a firmer setup.
     assert.ok(
       caliperWide.front.bar > estimateWide.front.bar,
       `caliper mode must be firmer on a wide rim: ${caliperWide.front.bar} vs ${estimateWide.front.bar} bar`,
     )
 
-    const estimateNarrow = calculate({ front: { tireWidthMm: 40, rimInnerWidthMm: 19 } })
+    const estimateNarrow = calculate({ front: { tireWidthMm: 33, rimInnerWidthMm: 19 } })
     const caliperNarrow = calculate({
-      front: { tireWidthMm: 40, rimInnerWidthMm: 19 },
+      front: { tireWidthMm: 33, rimInnerWidthMm: 19 },
       estimateRimInflation: false,
     })
-    // A 19 mm rim pinches the casing to ~38.3 mm, so the measured 40 mm is the
+    // A 19 mm rim pinches the casing to ~32.3 mm, so the measured 33 mm is the
     // wider (softer) one.
     assert.ok(
       caliperNarrow.front.bar < estimateNarrow.front.bar,

@@ -19,6 +19,7 @@ import type {
   BikeType,
   CasingType,
   CalculationInput,
+  MtbSuspension,
   PressureResult,
   RimMaterial,
   RimType,
@@ -62,6 +63,8 @@ interface StressSetup {
   readonly wheel?: WheelOverride
   readonly rearWheel?: WheelOverride
   readonly surface?: SurfaceType
+  /** MTB frame type; omitted = the calibrated full-suspension baseline. */
+  readonly mtbSuspension?: MtbSuspension
   readonly inflationTempC?: number
   readonly ridingTempC?: number
 }
@@ -101,6 +104,7 @@ function buildInput(setup: StressSetup): CalculationInput {
     isProMode: true,
     inflationTempC: setup.inflationTempC,
     ridingTempC: setup.ridingTempC,
+    mtbSuspension: setup.mtbSuspension,
   }
 }
 
@@ -180,7 +184,7 @@ describe('v2.0 physics engine stress matrix', () => {
 
   // 3. Charles's Law: the riding target is temperature-independent, the advice is not.
   test('3. Temperature compensation (inflation 20 °C, ride −5 °C vs +25 °C)', () => {
-    const setup = { bikeType: 'gravel', riderWeightKg: 100, surface: 'gravel' } as const
+    const setup = { bikeType: 'gravel', riderWeightKg: 100, surface: 'gravel_light' } as const
     const cold = runAndCheck({ ...setup, inflationTempC: 20, ridingTempC: -5 })
     const warm = runAndCheck({ ...setup, inflationTempC: 20, ridingTempC: 25 })
 
@@ -274,7 +278,7 @@ describe('v2.0 physics engine stress matrix', () => {
       runAndCheck({
         bikeType: 'gravel',
         riderWeightKg,
-        surface: 'gravel',
+        surface: 'gravel_light',
         wheel: { tireWidthMm: 45 },
       }),
     )
@@ -317,7 +321,7 @@ describe('v2.0 physics engine stress matrix', () => {
     const setup: StressSetup = {
       bikeType: 'fat',
       riderWeightKg: 110,
-      surface: 'snow_sand',
+      surface: 'mud_snow_sand',
       wheel: { tireWidthMm: 120 },
     }
     const result = runAndCheck(setup)
@@ -371,14 +375,14 @@ describe('v2.0 physics engine stress matrix', () => {
     const cold = runAndCheck({
       bikeType: 'gravel',
       riderWeightKg: 75,
-      surface: 'gravel',
+      surface: 'gravel_light',
       inflationTempC: 20,
       ridingTempC: -30,
     })
     const clampedCold = runAndCheck({
       bikeType: 'gravel',
       riderWeightKg: 75,
-      surface: 'gravel',
+      surface: 'gravel_light',
       inflationTempC: 20,
       ridingTempC: TEMPERATURE_MIN_C - 40,
     })
@@ -399,7 +403,7 @@ describe('v2.0 physics engine stress matrix', () => {
       runAndCheck({
         bikeType: 'gravel',
         riderWeightKg: 75,
-        surface: 'gravel',
+        surface: 'gravel_light',
         inflationTempC: 20,
         ridingTempC: TEMPERATURE_MIN_C,
       }),
@@ -412,7 +416,7 @@ describe('v2.0 physics engine stress matrix', () => {
     const hot = runAndCheck({
       bikeType: 'gravel',
       riderWeightKg: 75,
-      surface: 'gravel',
+      surface: 'gravel_light',
       inflationTempC: 20,
       ridingTempC: 40,
     })
@@ -430,18 +434,134 @@ describe('v2.0 physics engine stress matrix', () => {
       runAndCheck({
         bikeType: 'gravel',
         riderWeightKg: 75,
-        surface: 'gravel',
+        surface: 'gravel_light',
         inflationTempC: 20,
         ridingTempC: TEMPERATURE_MAX_C + 50,
       }),
       runAndCheck({
         bikeType: 'gravel',
         riderWeightKg: 75,
-        surface: 'gravel',
+        surface: 'gravel_light',
         inflationTempC: 20,
         ridingTempC: TEMPERATURE_MAX_C,
       }),
       `temperatures over ${TEMPERATURE_MAX_C} °C must calculate as the clamp`,
+    )
+  })
+
+  // 13. v2.0 Step 15: the discipline label reaches the physics mainly through the
+  // static axle split; v2.1 Step 16 added the single landing-impact exception for
+  // the three jump disciplines, which this case deliberately does not include.
+  test('13. A discipline changes the pressure only through the axle split', () => {
+    // The full wheel is spelled out, so no discipline preset (rim profile, casing
+    // class) can leak into the comparison.
+    const wheel: WheelOverride = {
+      diameter: '700c',
+      tireWidthMm: 45,
+      tubeType: 'tubeless',
+      rimInnerWidthMm: 25,
+      rimType: 'hooked',
+      rimMaterial: 'alloy',
+      casingType: 'standard',
+    }
+    const runDiscipline = (bikeType: BikeType): PressureResult =>
+      runAndCheck({ bikeType, riderWeightKg: 85, surface: 'gravel_light', wheel })
+
+    // Disciplines that share the same rider posture calculate the identical wheel:
+    // a touring or cargo frame adds nothing of its own.
+    const road = runDiscipline('road')
+    assert.deepEqual(runDiscipline('touring'), road, 'a touring frame must not multiply the pressure')
+    assert.deepEqual(runDiscipline('cargo'), road, 'a cargo frame must not multiply the pressure')
+
+    // city / gravel / hardtail XC differ only by where the rider mass sits.
+    const city = runDiscipline('city')
+    const gravel = runDiscipline('gravel')
+    const xc = runAndCheck({
+      bikeType: 'mtb_xc',
+      riderWeightKg: 85,
+      surface: 'gravel_light',
+      wheel,
+      mtbSuspension: 'hardtail',
+    })
+
+    // Front share 0.448 (city) < 0.465 (gravel) < 0.470 (XC hardtail) orders the
+    // fronts; the rear shares are the mirror image, and the rigid rear triangle
+    // lifts the XC rear above both.
+    assert.ok(
+      city.front.bar <= gravel.front.bar && gravel.front.bar <= xc.front.bar,
+      `the fronts must follow the front weight share: ${city.front.bar} / ${gravel.front.bar} / ${xc.front.bar}`,
+    )
+    assert.ok(
+      xc.rear.bar >= city.rear.bar && city.rear.bar >= gravel.rear.bar,
+      `the rears must be the mirror image: ${gravel.rear.bar} / ${city.rear.bar} / ${xc.rear.bar}`,
+    )
+
+    // And the whole spread stays a few per cent: one air chamber, one surface.
+    const fronts = [city.front.bar, gravel.front.bar, xc.front.bar]
+    const rears = [city.rear.bar, gravel.rear.bar, xc.rear.bar]
+    const frontSpread = Math.max(...fronts) / Math.min(...fronts)
+    const rearSpread = Math.max(...rears) / Math.min(...rears)
+    assert.ok(
+      frontSpread <= 1.06,
+      `the discipline label may only move the front by a few percent, got ${frontSpread}`,
+    )
+    assert.ok(
+      rearSpread <= 1.06,
+      `the discipline label may only move the rear by a few percent, got ${rearSpread}`,
+    )
+  })
+
+  // 14. v2.0 Step 15: the 20" minivelo balloon the unified curve has to serve
+  // without any small-wheel or frame-type correction.
+  test('14. 20" minivelo: 59.7 mm tubed balloon (85 + 14 kg + 2 kg, 24 mm rim)', () => {
+    const balloon: WheelSpec = {
+      diameter: '20',
+      tireWidthMm: 59.7,
+      tubeType: 'tubes',
+      rimInnerWidthMm: 24,
+      rimType: 'hooked',
+      rimMaterial: 'alloy',
+      casingType: 'standard',
+    }
+    const buildMinivelo = (front: WheelSpec, rear: WheelSpec): CalculationInput => ({
+      riderWeightKg: 85,
+      gearWeightKg: 2,
+      surface: 'gravel_light',
+      luggageDistribution: 'bikepacking',
+      bike: { bikeType: 'city', bikeWeightKg: 14, frontWheel: front, rearWheel: rear },
+      isProMode: true,
+    })
+
+    const input = buildMinivelo(balloon, { ...balloon })
+    const result = calculateTirePressure(input)
+    assertInsideSafetyWindow(result, input)
+
+    // A 59.7 mm casing on a 20" wheel is a big, soft air chamber: ~1.9 bar front and
+    // ~2.2 bar rear on hardpack gravel, far below the same rider on a 45 mm casing.
+    assert.ok(
+      result.front.bar >= 1.8 && result.front.bar <= 2.05,
+      `the minivelo front must land at 1.80–2.05 bar, received ${result.front.bar} bar`,
+    )
+    assert.ok(
+      result.rear.bar >= 2.0 && result.rear.bar <= 2.25,
+      `the minivelo rear must land at 2.00–2.25 bar, received ${result.rear.bar} bar`,
+    )
+    assert.ok(result.rear.bar > result.front.bar, 'the rear balloon carries more load')
+
+    // The same balloon tubeless is softer (the pinch-flat margin of a wide casing is
+    // still worth ~8 % at 58 mm), and the 45 mm minivelo casing is measurably firmer.
+    const tubelessBalloon: WheelSpec = { ...balloon, tubeType: 'tubeless' }
+    const tubeless = calculateTirePressure(buildMinivelo(tubelessBalloon, { ...tubelessBalloon }))
+    assert.ok(
+      tubeless.front.bar < result.front.bar,
+      `a tubeless balloon runs softer: ${tubeless.front.bar} vs ${result.front.bar} bar`,
+    )
+
+    const narrow: WheelSpec = { ...balloon, tireWidthMm: 45 }
+    const narrowResult = calculateTirePressure(buildMinivelo(narrow, { ...narrow }))
+    assert.ok(
+      narrowResult.front.bar > result.front.bar,
+      `a 45 mm minivelo casing runs firmer: ${narrowResult.front.bar} vs ${result.front.bar} bar`,
     )
   })
 })

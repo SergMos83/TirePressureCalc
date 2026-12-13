@@ -83,6 +83,75 @@ function mountInterface(): void {
 }
 
 /**
+ * Language code of the Telegram user (`initDataUnsafe.user.language_code`).
+ *
+ * Read structurally, like the haptic bridge below: the SDK is initialized lazily
+ * and a desktop browser has no `window.Telegram` at all. `undefined` means
+ * "unknown" — outside Telegram, in an old client or with a malformed payload —
+ * and `resolveLocale()` of `@/core/i18n` then falls back to English.
+ */
+export function getTelegramUserLanguageCode(): string | undefined {
+  try {
+    const scope = globalThis as unknown as {
+      readonly Telegram?: {
+        readonly WebApp?: {
+          readonly initDataUnsafe?: { readonly user?: { readonly language_code?: unknown } }
+        }
+      }
+    }
+    const code: unknown = scope.Telegram?.WebApp?.initDataUnsafe?.user?.language_code
+    return typeof code === 'string' && code !== '' ? code : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/** Structural view of `window.Telegram.WebApp.HapticFeedback`. */
+interface TelegramHapticFeedback {
+  readonly impactOccurred?: (style: HapticImpactStyle) => unknown
+  readonly notificationOccurred?: (type: HapticNotificationType) => unknown
+  readonly selectionChanged?: () => unknown
+}
+
+/**
+ * Reads `window.Telegram.WebApp.HapticFeedback` structurally (`window` is not
+ * typed here); `null` in a regular browser or an old client.
+ */
+function readNativeHaptics(): TelegramHapticFeedback | null {
+  const scope = globalThis as unknown as {
+    readonly Telegram?: {
+      readonly WebApp?: { readonly HapticFeedback?: TelegramHapticFeedback }
+    }
+  }
+  const haptics: unknown = scope.Telegram?.WebApp?.HapticFeedback
+  if (typeof haptics !== 'object' || haptics === null) {
+    return null
+  }
+  return haptics as TelegramHapticFeedback
+}
+
+/**
+ * Safe helper around the native `window.Telegram?.WebApp?.HapticFeedback`
+ * bridge: used when the SDK path is unavailable (not initialized, unsupported
+ * `isSupported()` or a throwing SDK call) and a silent no-op everywhere else.
+ * Never throws, never rejects.
+ */
+function triggerNativeHaptic(call: (haptics: TelegramHapticFeedback) => unknown): void {
+  try {
+    const haptics = readNativeHaptics()
+    if (haptics === null) {
+      return
+    }
+    const result = call(haptics)
+    if (isPromiseLike(result)) {
+      void Promise.resolve(result).catch(() => undefined)
+    }
+  } catch {
+    // Haptics are a nice-to-have: never let them break the UI flow.
+  }
+}
+
+/**
  * Plays a short tactile "impact" (e.g. a stepper click).
  *
  * Safe no-op outside Telegram, when haptics are unsupported or disabled, and
@@ -90,13 +159,14 @@ function mountInterface(): void {
  */
 export function triggerHapticImpact(style: HapticImpactStyle = 'light'): void {
   try {
-    if (!hapticFeedback.isSupported() || !hapticFeedback.impactOccurred.isAvailable()) {
+    if (hapticFeedback.isSupported() && hapticFeedback.impactOccurred.isAvailable()) {
+      hapticFeedback.impactOccurred(style)
       return
     }
-    hapticFeedback.impactOccurred(style)
   } catch {
-    // Haptics are a nice-to-have: never let them break the calculation flow.
+    // Fall through to the native bridge below.
   }
+  triggerNativeHaptic((haptics) => haptics.impactOccurred?.(style))
 }
 
 /**
@@ -108,13 +178,14 @@ export function triggerHapticImpact(style: HapticImpactStyle = 'light'): void {
  */
 export function triggerHapticSelection(): void {
   try {
-    if (!hapticFeedback.isSupported() || !hapticFeedback.selectionChanged.isAvailable()) {
+    if (hapticFeedback.isSupported() && hapticFeedback.selectionChanged.isAvailable()) {
+      hapticFeedback.selectionChanged()
       return
     }
-    hapticFeedback.selectionChanged()
   } catch {
-    // Haptics are a nice-to-have: never let them break the UI flow.
+    // Fall through to the native bridge below.
   }
+  triggerNativeHaptic((haptics) => haptics.selectionChanged?.())
 }
 
 /**
@@ -125,13 +196,14 @@ export function triggerHapticSelection(): void {
  */
 export function triggerHapticNotification(type: HapticNotificationType = 'success'): void {
   try {
-    if (!hapticFeedback.isSupported() || !hapticFeedback.notificationOccurred.isAvailable()) {
+    if (hapticFeedback.isSupported() && hapticFeedback.notificationOccurred.isAvailable()) {
+      hapticFeedback.notificationOccurred(type)
       return
     }
-    hapticFeedback.notificationOccurred(type)
   } catch {
-    // Haptics are a nice-to-have: never let them break the calculation flow.
+    // Fall through to the native bridge below.
   }
+  triggerNativeHaptic((haptics) => haptics.notificationOccurred?.(type))
 }
 
 /**

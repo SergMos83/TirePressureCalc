@@ -52,23 +52,34 @@ export type BikeType =
 export type LuggageDistribution = 'bikepacking' | 'rear_rack' | 'full_touring' | 'front_cargo'
 
 /**
- * Riding surface, the main driver of the pressure adjustment.
+ * Riding surface, the main driver of the pressure adjustment — seven canonical
+ * options, in display order (see `SURFACE_TYPE_OPTIONS` in `@/core/defaults`).
  *
- * The first four members are the Stage-1 vocabulary kept for backward
- * compatibility with already stored presets; the rest are the finer Pro-mode
- * set (including floatation surfaces such as `'snow_sand'`).
+ * The Stage-1 / Pro-mode vocabulary overlapped (`'tarmac'` vs `'dry_asphalt'`,
+ * `'gravel'` vs `'gravel_light'`, `'roots'` vs `'mtb_trail'`, `'snow_sand'` vs a
+ * surface that was missing mud), so the ten old keys were consolidated into
+ * these seven:
+ *
+ *   - `dry_asphalt`  — smooth/dry tarmac (absorbs `'tarmac'`)
+ *   - `wet_asphalt`  — wet tarmac
+ *   - `cobbles`      — cobblestones / paving tiles
+ *   - `gravel_light` — light gravel / dirt (absorbs `'gravel'`)
+ *   - `gravel_rough` — coarse gravel
+ *   - `mtb_trail`    — MTB trail / roots (absorbs `'roots'`)
+ *   - `mud_snow_sand`— mud, snow and sand (absorbs `'snow_sand'`, adds mud)
+ *
+ * The legacy keys are no longer union members: `normalizeSurface()` from
+ * `@/core/defaults` migrates them while loading, so presets stored by earlier
+ * releases keep working.
  */
 export type SurfaceType =
   | 'dry_asphalt'
   | 'wet_asphalt'
-  | 'gravel'
-  | 'roots'
-  | 'tarmac'
   | 'cobbles'
   | 'gravel_light'
   | 'gravel_rough'
   | 'mtb_trail'
-  | 'snow_sand'
+  | 'mud_snow_sand'
 
 /**
  * How the tire is mounted on the rim.
@@ -143,6 +154,15 @@ export type WheelDiameter =
 
 /** Unit used to display the calculated pressure. */
 export type PressureUnit = 'bar' | 'psi'
+
+/**
+ * UI language of the app.
+ *
+ * Declared here (next to the other domain strings) so `UserStorageSchema` stays
+ * dependency-free; `@/core/i18n` re-exports it together with the dictionaries
+ * and the `LOCALE_OPTIONS` captions.
+ */
+export type Locale = 'ru' | 'en' | 'de' | 'fr' | 'es' | 'it' | 'zh' | 'ja' | 'ko'
 
 /** Unit used to enter / display the tire width (stored value is always mm). */
 export type TireWidthUnit = 'mm' | 'in'
@@ -241,9 +261,10 @@ export interface CalculationInput {
   luggageDistribution?: LuggageDistribution
   /**
    * MTB frame type. A hardtail (`'hardtail'`) has no shock, so its rigid rear
-   * triangle takes a 6 % bigger dynamic load and its steeper geometry shifts the
-   * rider slightly forward; a full-suspension frame (`'full_suspension'`) is the
-   * calibrated baseline. Only the four MTB disciplines read the field, and
+   * triangle takes ~5 % more dynamic load than the calibrated full-suspension
+   * baseline and its steeper geometry shifts the rider slightly forward; a
+   * full-suspension frame (`'full_suspension'`) is the baseline. Only the four MTB
+   * disciplines read the field, and
    * `resolveMtbSuspension()` in `@/core/defaults` supplies the discipline default
    * when it is missing.
    */
@@ -329,9 +350,21 @@ export interface PressureResult {
 export interface UserStorageSchema {
   version: number
   riderWeightKg: number
-  preferredUnit: PressureUnit
+  /**
+   * Display unit of the pressure.
+   *
+   * Optional because it is resolved on load: an explicit saved choice wins,
+   * otherwise the default of the resolved locale applies
+   * (`getDefaultPressureUnitForLocale()` in `@/core/i18n`).
+   */
+  preferredUnit?: PressureUnit
   /** Optional: profiles stored before this field existed fall back to `'mm'`. */
   preferredTireWidthUnit?: TireWidthUnit
+  /**
+   * UI language picked by the rider. `undefined` means "not chosen yet": the
+   * Telegram profile language (`language_code`) decides instead.
+   */
+  locale?: Locale
   savedBikes: BikeProfile[]
   lastSelectedBikeId: string | null
 }

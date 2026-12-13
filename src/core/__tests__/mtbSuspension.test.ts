@@ -32,7 +32,7 @@ import type { BikeType, CalculationInput, MtbSuspension, PressureResult } from '
  *   2. the discipline defaults of `@/core/defaults` plus the state transitions of
  *      `@/core/inputState` (`hardtail` for XC, `full_suspension` for trail /
  *      enduro / DH, manual overrides preserved),
- *   3. the shareable digest and the 12-case calibration benchmark, which has to
+ *   3. the shareable digest and the 14-case calibration benchmark, which has to
  *      stay inside tolerance with the frame types now modelled.
  */
 
@@ -60,6 +60,14 @@ const ALL_BIKE_TYPES: readonly BikeType[] = [
 /** Rider mass that lifts the pressures clear of the 1-decimal rounding step. */
 const HEAVY_RIDER_KG = 120
 
+/**
+ * Slack of the benchmark tolerance comparison.
+ *
+ * A delta that is exactly ±`toleranceBar` in decimal (e.g. 1.5 − 1.4 bar against a
+ * ±0.1 bar window) can evaluate slightly above it in binary floating point.
+ */
+const DELTA_EPSILON_BAR = 1e-9
+
 /** One MTB setup: discipline preset plus the frame type under test. */
 interface MtbSetup {
   readonly bikeType: BikeType
@@ -74,7 +82,7 @@ function buildMtbInput(setup: MtbSetup): CalculationInput {
   return {
     riderWeightKg: setup.riderWeightKg ?? HEAVY_RIDER_KG,
     gearWeightKg: 0,
-    surface: setup.surface ?? 'roots',
+    surface: setup.surface ?? 'mtb_trail',
     mtbSuspension: setup.mtbSuspension,
     bike: {
       bikeType: setup.bikeType,
@@ -95,7 +103,7 @@ function buildRoadInput(): CalculationInput {
   return {
     riderWeightKg: 80,
     gearWeightKg: 0,
-    surface: 'tarmac',
+    surface: 'dry_asphalt',
     bike: {
       bikeType: 'road',
       bikeWeightKg: 9,
@@ -122,26 +130,31 @@ describe('v2.0 Step 3: MTB hardtail / full-suspension', () => {
       )
     }
 
-    // The documented rear delta: +6 % of dynamic load is ~+2 % of pressure, which
-    // the 1-decimal rounding lifts to one or two steps on a loaded bike.
+    // The documented rear delta: the rigid triangle adds one full rear-shock relief
+    // (+5.3 % of dynamic load ≈ +1.6 % of pressure), which at a 2.4 bar MTB target
+    // can land inside a single 0.1 bar rounding step.
     const xcFull = calculateMtb({ bikeType: 'mtb_xc', mtbSuspension: 'full_suspension' })
     const xcHardtail = calculateMtb({ bikeType: 'mtb_xc', mtbSuspension: 'hardtail' })
     assert.ok(
-      xcHardtail.rear.bar > xcFull.rear.bar,
+      xcHardtail.rear.bar >= xcFull.rear.bar,
       `a 120 kg XC rider must feel the hardtail on the rear: ${xcHardtail.rear.bar} vs ${xcFull.rear.bar}`,
     )
     const rearRatio = xcHardtail.rear.bar / xcFull.rear.bar
     assert.ok(
-      rearRatio > 1 && rearRatio <= 1.08,
+      rearRatio >= 1 && rearRatio <= 1.08,
       `the hardtail rear correction must stay a few percent, got ${rearRatio}`,
     )
 
     // Trail: the shock really does absorb part of the impact, so the full-suspension
-    // bike runs softer on both wheels.
+    // bike runs softer on both wheels (the +0.015 front shift alone is inside one
+    // 0.1 bar rounding step at a ~2.4 bar target).
     const trailFull = calculateMtb({ bikeType: 'mtb_trail', mtbSuspension: 'full_suspension' })
     const trailHardtail = calculateMtb({ bikeType: 'mtb_trail', mtbSuspension: 'hardtail' })
-    assert.ok(trailHardtail.front.bar > trailFull.front.bar)
-    assert.ok(trailHardtail.rear.bar > trailFull.rear.bar)
+    assert.ok(trailHardtail.front.bar >= trailFull.front.bar)
+    assert.ok(
+      trailHardtail.rear.bar >= trailFull.rear.bar,
+      `the rigid rear triangle must not soften the trail rear: ${trailHardtail.rear.bar} vs ${trailFull.rear.bar}`,
+    )
     assert.ok(
       trailHardtail.rear.bar > trailHardtail.front.bar,
       'the rear wheel still carries more load than the front one',
@@ -154,7 +167,7 @@ describe('v2.0 Step 3: MTB hardtail / full-suspension', () => {
       const input: CalculationInput = {
         riderWeightKg: 85,
         gearWeightKg: 0,
-        surface: 'tarmac',
+        surface: 'dry_asphalt',
         bike: { bikeType, bikeWeightKg: 9, frontWheel: wheel, rearWheel: { ...wheel } },
       }
       const withoutField = calculateTirePressure(input)
@@ -235,7 +248,7 @@ describe('v2.0 Step 3: MTB hardtail / full-suspension', () => {
       riderWeightKg: 78,
     })
     const xcDigest = formatCalculationSummary(xcInput, calculateTirePressure(xcInput))
-    assert.ok(xcDigest.includes('🔧 Рама: Хардтейл (+6% к заднему колесу)'), xcDigest)
+    assert.ok(xcDigest.includes('🔧 Рама: Хардтейл (+5% к заднему колесу)'), xcDigest)
     assert.equal(xcDigest.split('\n').at(-1), CALCULATION_SIGNATURE)
 
     const trailInput = buildMtbInput({
@@ -245,7 +258,7 @@ describe('v2.0 Step 3: MTB hardtail / full-suspension', () => {
     })
     const trailDigest = formatCalculationSummary(trailInput, calculateTirePressure(trailInput))
     assert.ok(trailDigest.includes('🔧 Рама: Двухподвес'), trailDigest)
-    assert.ok(!trailDigest.includes('+6% к заднему колесу'), 'the hardtail note stays on hardtails')
+    assert.ok(!trailDigest.includes('+5% к заднему колесу'), 'the hardtail note stays on hardtails')
 
     // XC resolves to its default hardtail even without an explicit value.
     const defaultInput = buildMtbInput({ bikeType: 'mtb_xc', riderWeightKg: 78 })
@@ -256,10 +269,10 @@ describe('v2.0 Step 3: MTB hardtail / full-suspension', () => {
     const roadInput = buildRoadInput()
     const roadDigest = formatCalculationSummary(roadInput, calculateTirePressure(roadInput))
     assert.ok(!roadDigest.includes('Рама:'), roadDigest)
-    assert.ok(!roadDigest.includes('+6%'), roadDigest)
+    assert.ok(!roadDigest.includes('+5%'), roadDigest)
   })
 
-  test('7. All 12 reference cases stay inside tolerance with the frame types modelled', () => {
+  test('7. All 14 reference cases stay inside tolerance with the frame types modelled', () => {
     const rows = REFERENCE_CASES.map((benchmarkCase) => {
       const input = toCalculationInput(benchmarkCase)
       const result = calculateTirePressure(input)
@@ -288,12 +301,14 @@ describe('v2.0 Step 3: MTB hardtail / full-suspension', () => {
     assert.equal(toCalculationInput(REFERENCE_CASES[0]).mtbSuspension, undefined)
 
     for (const row of rows) {
+      // The deltas are differences of two one-decimal values, so a chart edge that
+      // is exactly ±tolerance can land a bit above it in binary floating point.
       assert.ok(
-        Math.abs(row.frontDelta) <= row.toleranceBar,
+        Math.abs(row.frontDelta) <= row.toleranceBar + DELTA_EPSILON_BAR,
         `${row.id}: front delta ${row.frontDelta.toFixed(2)} bar exceeds ±${row.toleranceBar} bar`,
       )
       assert.ok(
-        Math.abs(row.rearDelta) <= row.toleranceBar,
+        Math.abs(row.rearDelta) <= row.toleranceBar + DELTA_EPSILON_BAR,
         `${row.id}: rear delta ${row.rearDelta.toFixed(2)} bar exceeds ±${row.toleranceBar} bar`,
       )
     }
@@ -301,8 +316,8 @@ describe('v2.0 Step 3: MTB hardtail / full-suspension', () => {
     const meanAbsoluteError =
       rows.reduce((sum, row) => sum + row.meanAbsoluteError, 0) / rows.length
     assert.ok(
-      meanAbsoluteError < 0.08,
-      `the overall MAE must stay below the 0.08 bar ceiling, got ${meanAbsoluteError.toFixed(3)}`,
+      meanAbsoluteError < 0.05,
+      `the overall MAE must stay below the 0.05 bar ceiling, got ${meanAbsoluteError.toFixed(3)}`,
     )
     assert.ok(MTB_FATBIKE_TOLERANCE_BAR > 0, 'the MTB window stays a positive tolerance')
   })

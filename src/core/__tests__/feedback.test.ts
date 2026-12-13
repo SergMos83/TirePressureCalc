@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 
 import {
+  ADMIN_REPLY_HINT,
   DEFAULT_WEB_APP_URL,
   FEEDBACK_DELIVERY_FAILED_TEXT,
   FEEDBACK_PROMPT_PLACEHOLDER,
@@ -50,12 +51,32 @@ function recordingApi(ok = true): RecordingApi {
   return { callApi, calls }
 }
 
-function botUser(id: number, username?: string): Record<string, unknown> {
+/**
+ * Captures `console.warn` for one test: a rejected `ADMIN_CHAT_ID` has to be
+ * reported in the worker log, and the assertion needs to see that line.
+ */
+function withConsoleWarn<T>(run: () => Promise<T>): {
+  readonly result: Promise<T>
+  readonly messages: string[]
+} {
+  const messages: string[] = []
+  const original = console.warn
+  console.warn = (...args: unknown[]): void => {
+    messages.push(args.map((arg) => String(arg)).join(' '))
+  }
+  const result = run().finally(() => {
+    console.warn = original
+  })
+  return { result, messages }
+}
+
+function botUser(id: number, username?: string, languageCode = 'ru'): Record<string, unknown> {
   return {
     id,
     first_name: 'Сергей',
     last_name: 'М',
     ...(username === undefined ? {} : { username }),
+    language_code: languageCode,
   }
 }
 
@@ -194,8 +215,14 @@ describe('feedback flow — forwarding to the developer', () => {
     assert.deepEqual(methodNames(calls), ['sendMessage', 'copyMessage', 'sendMessage'])
 
     const header = String(firstCall(calls, 'sendMessage').text)
-    assert.equal(header, '📩 Новое обращение [UID:424242] от Сергей М (@sergm):')
-    assert.match(header, /\[UID:(\d+)\]/)
+    assert.equal(
+      header,
+      '📩 Новое обращение [UID:424242 LANG:ru] от Сергей М (@sergm):' + `\n\n${ADMIN_REPLY_HINT}`,
+    )
+    assert.match(header, /\[UID:(\d+) LANG:ru\]/)
+    // The hint tells the developer how to answer, and it must not shadow the id.
+    assert.ok(header.includes(ADMIN_REPLY_HINT), 'the header explains the Reply gesture')
+    assert.ok(header.includes('[UID:...]'), 'the hint names the token it needs')
     assert.equal(firstCall(calls, 'sendMessage').chat_id, ADMIN_CHAT_ID)
 
     const copy = firstCall(calls, 'copyMessage')
@@ -221,7 +248,8 @@ describe('feedback flow — forwarding to the developer', () => {
     assert.equal(outcome, 'feedback_forwarded')
     assert.equal(
       firstCall(calls, 'sendMessage').text,
-      '📩 Новое обращение [UID:424242] от Сергей М (@без_username):',
+      '📩 Новое обращение [UID:424242 LANG:ru] от Сергей М (@без_username):' +
+        `\n\n${ADMIN_REPLY_HINT}`,
     )
     assert.equal(firstCall(calls, 'copyMessage').message_id, 10)
   })
@@ -246,28 +274,70 @@ describe('feedback flow — forwarding to the developer', () => {
 
     const outcome = await handleFeedbackUpdate(messageUpdate('Не работает'), ENV, callApi)
 
-    assert.equal(outcome, 'error')
+    assert.equal(outcome, 'feedback_failed')
     assert.equal(calls[calls.length - 1].payload.text, FEEDBACK_DELIVERY_FAILED_TEXT)
   })
 
-  test('without ADMIN_CHAT_ID the flow is a no-op but /start still works', async () => {
+  test('a service message without content stays silent even without ADMIN_CHAT_ID', async () => {
+    const { callApi, calls } = recordingApi()
+
+    const outcome = await handleFeedbackUpdate(
+      messageUpdate('', {
+        successful_payment: { currency: 'XTR', total_amount: 26, telegram_payment_charge_id: 'x' },
+      }),
+      {},
+      callApi,
+    )
+
+    assert.equal(outcome, 'ignored')
+    assert.deepEqual(calls, [])
+  })
+
+  test('without ADMIN_CHAT_ID the report is answered with the failure line, not dropped', async () => {
     const { callApi, calls } = recordingApi()
 
     const outcome = await handleFeedbackUpdate(messageUpdate('Есть идея'), {}, callApi)
-    assert.equal(outcome, 'ignored')
-    assert.deepEqual(calls, [])
 
-    // A non-numeric value is treated exactly like a missing variable.
-    const invalid = recordingApi()
+    assert.equal(outcome, 'feedback_failed')
+    assert.deepEqual(methodNames(calls), ['sendMessage'])
+    assert.equal(firstCall(calls, 'sendMessage').chat_id, USER_ID)
+    assert.equal(firstCall(calls, 'sendMessage').text, FEEDBACK_DELIVERY_FAILED_TEXT)
+
+    // The entry points behave the same way: no composer in front of a dead flow.
+    for (const entry of ['/feedback', '/start feedback']) {
+      const prompt = recordingApi()
+      assert.equal(await handleFeedbackUpdate(messageUpdate(entry), {}, prompt.callApi), 'feedback_failed')
+      assert.equal(firstCall(prompt.calls, 'sendMessage').text, FEEDBACK_DELIVERY_FAILED_TEXT)
+    }
+
+    const button = recordingApi()
     assert.equal(
-      await handleFeedbackUpdate(messageUpdate('Есть идея'), { ADMIN_CHAT_ID: 'not-a-number' }, invalid.callApi),
-      'ignored',
+      await handleFeedbackUpdate(callbackUpdate(START_FEEDBACK_CALLBACK), {}, button.callApi),
+      'feedback_failed',
     )
-    assert.deepEqual(invalid.calls, [])
+    assert.deepEqual(methodNames(button.calls), ['answerCallbackQuery', 'sendMessage'])
+    assert.equal(firstCall(button.calls, 'sendMessage').text, FEEDBACK_DELIVERY_FAILED_TEXT)
 
     const start = recordingApi()
     assert.equal(await handleFeedbackUpdate(messageUpdate('/start'), {}, start.callApi), 'start')
     assert.deepEqual(methodNames(start.calls), ['sendMessage'])
+  })
+
+  test('a non-numeric or group ADMIN_CHAT_ID is rejected with a warning', async () => {
+    for (const invalidId of ['not-a-number', '-1001779001234', '1 2', '+7999']) {
+      const { callApi, calls } = recordingApi()
+      const warnings = withConsoleWarn(() =>
+        handleFeedbackUpdate(messageUpdate('Есть идея'), { ADMIN_CHAT_ID: invalidId }, callApi),
+      )
+
+      const outcome = await warnings.result
+
+      assert.equal(outcome, 'feedback_failed', invalidId)
+      assert.equal(warnings.messages.length, 1, `${invalidId}: exactly one warning`)
+      assert.match(warnings.messages[0], /positive numeric user id/)
+      assert.deepEqual(methodNames(calls), ['sendMessage'])
+      assert.equal(firstCall(calls, 'sendMessage').text, FEEDBACK_DELIVERY_FAILED_TEXT)
+    }
   })
 
   test('the developer’s own messages are never forwarded to the developer', async () => {
@@ -283,7 +353,7 @@ describe('feedback flow — forwarding to the developer', () => {
     assert.deepEqual(calls, [])
   })
 
-  test('a reply to a forwarded header is delivered to the user with the dev prefix', async () => {
+  test('a text reply is delivered behind a separate developer header', async () => {
     const { callApi, calls } = recordingApi()
 
     const outcome = await handleFeedbackUpdate(
@@ -294,7 +364,7 @@ describe('feedback flow — forwarding to the developer', () => {
             message_id: 12,
             date: 0,
             chat: { id: Number(ADMIN_CHAT_ID), type: 'private' },
-            text: '📩 Новое обращение [UID:424242] от Сергей М (@sergm):',
+            text: '📩 Новое обращение [UID:424242 LANG:ru] от Сергей М (@sergm):',
           },
         },
         botUser(Number(ADMIN_CHAT_ID)),
@@ -304,15 +374,75 @@ describe('feedback flow — forwarding to the developer', () => {
     )
 
     assert.equal(outcome, 'feedback_reply')
-    assert.deepEqual(methodNames(calls), ['sendMessage', 'sendMessage'])
+    assert.deepEqual(methodNames(calls), ['sendMessage', 'copyMessage', 'sendMessage'])
 
     assert.equal(calls[0].payload.chat_id, USER_ID)
-    assert.equal(
-      calls[0].payload.text,
-      `${FEEDBACK_REPLY_PREFIX}Спасибо, поправим в следующем релизе!`,
+    assert.equal(calls[0].payload.text, FEEDBACK_REPLY_PREFIX.trimEnd())
+
+    assert.equal(calls[1].payload.chat_id, USER_ID)
+    assert.equal(calls[1].payload.from_chat_id, Number(ADMIN_CHAT_ID))
+    assert.equal(calls[1].payload.message_id, 10)
+
+    assert.equal(calls[2].payload.chat_id, ADMIN_CHAT_ID)
+    assert.equal(calls[2].payload.text, FEEDBACK_REPLY_CONFIRM_TEXT)
+  })
+
+  test('a screenshot without a caption is copied back as the answer', async () => {
+    const { callApi, calls } = recordingApi()
+
+    const outcome = await handleFeedbackUpdate(
+      messageUpdate(
+        '',
+        {
+          photo: [{ file_id: 'photo-9', width: 1080, height: 1920 }],
+          reply_to_message: {
+            message_id: 12,
+            date: 0,
+            chat: { id: Number(ADMIN_CHAT_ID), type: 'private' },
+            text: '📩 Новое обращение [UID:424242 LANG:ru] от Сергей М (@sergm):',
+          },
+        },
+        botUser(Number(ADMIN_CHAT_ID)),
+      ),
+      ENV,
+      callApi,
     )
-    assert.equal(calls[1].payload.chat_id, ADMIN_CHAT_ID)
-    assert.equal(calls[1].payload.text, FEEDBACK_REPLY_CONFIRM_TEXT)
+
+    assert.equal(outcome, 'feedback_reply')
+    assert.deepEqual(methodNames(calls), ['sendMessage', 'copyMessage', 'sendMessage'])
+
+    // The header alone is the user-facing line; the screenshot itself is copied
+    // over, so a media answer reaches the rider exactly like a text one.
+    assert.equal(calls[0].payload.chat_id, USER_ID)
+    assert.equal(calls[0].payload.text, FEEDBACK_REPLY_PREFIX.trimEnd())
+    assert.equal(calls[1].payload.chat_id, USER_ID)
+    assert.equal(calls[1].payload.from_chat_id, Number(ADMIN_CHAT_ID))
+    assert.equal(calls[1].payload.message_id, 10)
+    assert.equal(calls[2].payload.text, FEEDBACK_REPLY_CONFIRM_TEXT)
+  })
+
+  test('a contentless reply is not an answer and produces no Bot API call', async () => {
+    const { callApi, calls } = recordingApi()
+
+    const outcome = await handleFeedbackUpdate(
+      messageUpdate(
+        '   ',
+        {
+          reply_to_message: {
+            message_id: 12,
+            date: 0,
+            chat: { id: Number(ADMIN_CHAT_ID), type: 'private' },
+            text: '📩 Новое обращение [UID:424242 LANG:ru] от Сергей М (@sergm):',
+          },
+        },
+        botUser(Number(ADMIN_CHAT_ID)),
+      ),
+      ENV,
+      callApi,
+    )
+
+    assert.equal(outcome, 'ignored')
+    assert.deepEqual(calls, [])
   })
 
   test('a reply without a [UID:] header is not a developer answer', async () => {
@@ -337,6 +467,96 @@ describe('feedback flow — forwarding to the developer', () => {
 
     assert.equal(outcome, 'ignored')
     assert.deepEqual(calls, [])
+  })
+})
+
+describe('feedback flow — localized answers', () => {
+  test('/start answers a German rider in German and keeps the keyboard intact', async () => {
+    const { callApi, calls } = recordingApi()
+
+    const outcome = await handleFeedbackUpdate(
+      messageUpdate('/start', {}, botUser(USER_ID, 'sergm', 'de-AT')),
+      ENV,
+      callApi,
+    )
+
+    assert.equal(outcome, 'start')
+    const payload = firstCall(calls, 'sendMessage')
+    assert.ok(String(payload.text).startsWith('👋 Hallo!'), String(payload.text))
+    const keyboard = payload.reply_markup as { inline_keyboard: unknown[][] }
+    assert.deepEqual(keyboard.inline_keyboard[0][0], {
+      text: '🧮 Rechner öffnen',
+      web_app: { url: DEFAULT_WEB_APP_URL },
+    })
+    assert.deepEqual(keyboard.inline_keyboard[0][1], {
+      text: '🛠 Fehler / Idee melden',
+      callback_data: START_FEEDBACK_CALLBACK,
+    })
+  })
+
+  test('/feedback prompts in the script of a zh-hans profile', async () => {
+    const { callApi, calls } = recordingApi()
+
+    const outcome = await handleFeedbackUpdate(
+      messageUpdate('/feedback', {}, botUser(USER_ID, 'sergm', 'zh-hans')),
+      ENV,
+      callApi,
+    )
+
+    assert.equal(outcome, 'feedback_prompt')
+    const payload = firstCall(calls, 'sendMessage')
+    assert.equal(
+      payload.text,
+      '🛠 请在一条消息中写下你的反馈、Bug 报告或想法（可以附上截图）。我会直接转给开发者。',
+    )
+    const markup = payload.reply_markup as { input_field_placeholder: string }
+    assert.equal(markup.input_field_placeholder, '描述 Bug 或想法...')
+  })
+
+  test('an unknown language falls back to English while the admin header stays Russian', async () => {
+    const { callApi, calls } = recordingApi()
+
+    const outcome = await handleFeedbackUpdate(
+      messageUpdate('App crashes on save', {}, botUser(USER_ID, 'sergm', 'xx-YY')),
+      ENV,
+      callApi,
+    )
+
+    assert.equal(outcome, 'feedback_forwarded')
+    assert.equal(
+      firstCall(calls, 'sendMessage').text,
+      '📩 Новое обращение [UID:424242 LANG:en] от Сергей М (@sergm):' +
+        `\n\n${ADMIN_REPLY_HINT}`,
+    )
+    assert.equal(
+      calls[2].payload.text,
+      '✅ Thanks! Your message has been sent to the developer.',
+    )
+  })
+
+  test('a developer answer to a German report greets the rider in German', async () => {
+    const { callApi, calls } = recordingApi()
+
+    const outcome = await handleFeedbackUpdate(
+      messageUpdate(
+        'Wir schauen es uns an!',
+        {
+          reply_to_message: {
+            message_id: 12,
+            date: 0,
+            chat: { id: Number(ADMIN_CHAT_ID), type: 'private' },
+            text: '📩 Новое обращение [UID:424242 LANG:de] от Сергей М (@sergm):',
+          },
+        },
+        botUser(Number(ADMIN_CHAT_ID)),
+      ),
+      ENV,
+      callApi,
+    )
+
+    assert.equal(outcome, 'feedback_reply')
+    assert.equal(calls[0].payload.chat_id, USER_ID)
+    assert.equal(calls[0].payload.text, '💬 Antwort des Entwicklers:')
   })
 })
 
