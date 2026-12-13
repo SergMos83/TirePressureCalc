@@ -18,4 +18,11 @@ interface ImportMetaEnv {
    * support block stays visible but explains that payments are not live yet.
    */
   readonly VITE_STARS_API_URL?: string
+
+  /**
+   * Base URL of the VeloGarage analytics backend, e.g.
+   * `https://your-service.onrender.com`. Telemetry is skipped entirely when it
+   * is missing or empty, so local builds stay offline by default.
+   */
+  readonly VITE_API_BASE_URL?: string
 }

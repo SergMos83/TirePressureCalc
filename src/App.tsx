@@ -1,33 +1,23 @@
 import { useEffect, useRef, useState } from 'react'
 import CalculatorForm from '@/components/CalculatorForm'
+import QuickPresetsBar from '@/components/QuickPresetsBar'
 import ResultDisplay from '@/components/ResultDisplay'
 import { FEEDBACK_BOT_URL } from '@/core/appInfo'
+import { createDefaultInput } from '@/core/bikeProfile'
 import { calculateTirePressure } from '@/core/calculator'
-import {
-  DEFAULT_INPUT,
-  DEFAULT_TIRE_WIDTH_UNIT,
-  DEFAULT_USER_STORAGE,
-  resolveMtbSuspension,
-} from '@/core/defaults'
-import { hasUnsavedPresetChanges, resolveProSettings } from '@/core/inputState'
-import { loadUserData, saveUserData } from '@/services/storage'
+import { DEFAULT_TIRE_WIDTH_UNIT } from '@/core/defaults'
+import { applyQuickPreset, type QuickPreset } from '@/core/quickPresets'
+import { useSavedBikes } from '@/hooks/useSavedBikes'
 import { initTelegramWebApp, openTelegramLink, triggerHapticNotification } from '@/telegram/webApp'
-import type {
-  BikeProfile,
-  BikeSetup,
-  CalculationInput,
-  PressureResult,
-  PressureUnit,
-  TireWidthUnit,
-  UserStorageSchema,
-} from '@/types/calculator'
+import type { CalculationInput, PressureResult, PressureUnit, TireWidthUnit } from '@/types/calculator'
+import { trackPressureEvent } from '@/utils/telemetry'
 
 /**
  * Single-screen prototype (Stage 1).
  *
  * Responsibilities: Telegram-safe bootstrap, user profile restore/persist via
- * `@/services/storage`, saved-bike presets bar, and the form → calculation →
- * result wiring. All domain math lives in `@/core/calculator`.
+ * `@/hooks/useSavedBikes`, the quick-discipline strip, and the form →
+ * calculation → result wiring. All domain math lives in `@/core/calculator`.
  */
 
 // Colors come from the Telegram palette (`--tg-theme-*`, see `index.css`) with
@@ -47,52 +37,40 @@ const FEEDBACK_LINK_CLASS =
   'rounded px-2 py-1 text-xs text-app-muted underline underline-offset-2 active:opacity-70'
 
 function App() {
-  const [userData, setUserData] = useState<UserStorageSchema>(DEFAULT_USER_STORAGE)
   const [input, setInput] = useState<CalculationInput>(() => createDefaultInput())
   const [result, setResult] = useState<PressureResult | null>(null)
   // The result is rendered above the submit button, so it can be scrolled into view.
   const resultRef = useRef<HTMLDivElement | null>(null)
 
-  // Telegram SDK must be initialized outside of the render phase.
+  // Telegram SDK must be initialized outside of the render phase. Analytics go
+  // after it, so `app_open` already carries the init data of the current user.
   useEffect(() => {
     initTelegramWebApp()
+    trackPressureEvent('app_open')
   }, [])
 
-  // Restore the saved profile once; a desktop browser simply gets the defaults.
-  useEffect(() => {
-    let isActive = true
-    void loadUserData()
-      .then((storedData) => {
-        if (!isActive) {
-          return
-        }
-        setUserData(storedData)
-        setInput(createInputFromUserData(storedData))
-      })
-      .catch(() => undefined)
-    return () => {
-      isActive = false
-    }
-  }, [])
+  /** A fresh form state always drops the result of the previous setup. */
+  const handleInputChange = (next: CalculationInput) => {
+    setInput(next)
+    setResult(null)
+  }
+
+  // Saved-bike presets own the profile state and its persistence.
+  const {
+    userData,
+    selectedBike,
+    hasUnsavedChanges,
+    persistUserData,
+    handleSelectBike,
+    handleSaveNewBike,
+    handleUpdateBike,
+    handleRenameBike,
+    handleDeleteBike,
+    handleReset,
+  } = useSavedBikes({ input, onApplyInput: handleInputChange })
 
   const unit: PressureUnit = userData.preferredUnit
   const tireWidthUnit: TireWidthUnit = userData.preferredTireWidthUnit ?? DEFAULT_TIRE_WIDTH_UNIT
-
-  const selectedBikeId = userData.lastSelectedBikeId
-  const selectedBike = userData.savedBikes.find((bike) => bike.id === selectedBikeId) ?? null
-  // Editing the form after selecting a preset means its stored copy is stale.
-  const hasUnsavedChanges = hasUnsavedPresetChanges(input, selectedBike)
-
-  const persistUserData = (next: UserStorageSchema) => {
-    setUserData(next)
-    void saveUserData(next)
-  }
-
-  const handleInputChange = (next: CalculationInput) => {
-    setInput(next)
-    // A result for the previous input would be misleading.
-    setResult(null)
-  }
 
   const handleSubmit = () => {
     setResult(calculateTirePressure(input))
@@ -119,101 +97,10 @@ function App() {
     persistUserData({ ...userData, preferredTireWidthUnit: nextUnit })
   }
 
-  const handleSelectBike = (selectedId: string) => {
-    setResult(null)
-
-    if (selectedId === '') {
-      setInput(createDefaultInput(input.riderWeightKg))
-      persistUserData({ ...userData, lastSelectedBikeId: null })
-      return
-    }
-
-    const bike = userData.savedBikes.find((candidate) => candidate.id === selectedId)
-    if (bike === undefined) {
-      return
-    }
-    // A preset stores the complete form state, so selecting it restores everything.
-    setInput(createInputFromBike(bike))
-    persistUserData({ ...userData, lastSelectedBikeId: bike.id })
-  }
-
-  const handleSaveNewBike = () => {
-    const enteredName = window.prompt('Название байка', suggestBikeName(userData.savedBikes))
-    if (enteredName === null) {
-      return
-    }
-    const name = enteredName.trim()
-    if (name === '') {
-      return
-    }
-
-    const bike = createBikeProfile(name, input)
-    persistUserData({
-      ...userData,
-      savedBikes: [...userData.savedBikes, bike],
-      lastSelectedBikeId: bike.id,
-    })
-    // The preset is now persisted (cloud storage in Telegram) — confirm it tactilely.
-    triggerHapticNotification('success')
-  }
-
-  /** Overwrites the selected preset with the current form state. */
-  const handleUpdateBike = () => {
-    if (selectedBike === null) {
-      return
-    }
-    persistUserData({
-      ...userData,
-      savedBikes: userData.savedBikes.map((bike) =>
-        bike.id === selectedBike.id ? applyInputToBike(bike, input) : bike,
-      ),
-    })
-    // The preset is now persisted again — same confirmation as saving a new one.
-    triggerHapticNotification('success')
-  }
-
-  const handleRenameBike = () => {
-    if (selectedBike === null) {
-      return
-    }
-    const enteredName = window.prompt('Название байка', selectedBike.name)
-    if (enteredName === null) {
-      return
-    }
-    const name = enteredName.trim()
-    if (name === '') {
-      return
-    }
-    persistUserData({
-      ...userData,
-      savedBikes: userData.savedBikes.map((bike) =>
-        bike.id === selectedBike.id ? { ...bike, name } : bike,
-      ),
-    })
-  }
-
-  const handleDeleteBike = () => {
-    if (selectedBike === null) {
-      return
-    }
-    if (!window.confirm(`Удалить байк «${selectedBike.name}»?`)) {
-      return
-    }
-    persistUserData({
-      ...userData,
-      savedBikes: userData.savedBikes.filter((bike) => bike.id !== selectedBike.id),
-      lastSelectedBikeId: null,
-    })
-  }
-
-  const handleReset = () => {
-    setInput(createDefaultInput())
-    setResult(null)
-    persistUserData({
-      ...userData,
-      riderWeightKg: DEFAULT_INPUT.riderWeightKg,
-      lastSelectedBikeId: null,
-    })
+  /** Quick discipline preset: applies the setup and reports the funnel step. */
+  const handleApplyQuickPreset = (preset: QuickPreset) => {
+    handleInputChange(applyQuickPreset(input, preset))
+    trackPressureEvent('preset_select', { preset_id: preset.id, bike_type: preset.bikeType })
   }
 
   /**
@@ -233,11 +120,13 @@ function App() {
         </p>
       </header>
 
+      <QuickPresetsBar input={input} onApply={handleApplyQuickPreset} />
+
       <section className="flex flex-col gap-2">
         <select
           className={CONTROL_CLASS}
           onChange={(event) => handleSelectBike(event.target.value)}
-          value={selectedBikeId ?? ''}
+          value={userData.lastSelectedBikeId ?? ''}
         >
           <option value="">Новый / Текущий расчет</option>
           {userData.savedBikes.map((bike) => (
@@ -307,98 +196,6 @@ function App() {
       </footer>
     </main>
   )
-}
-
-/** Fresh copy of the default preset, so shared constants are never mutated. */
-function createDefaultInput(riderWeightKg: number = DEFAULT_INPUT.riderWeightKg): CalculationInput {
-  return {
-    ...DEFAULT_INPUT,
-    riderWeightKg,
-    bike: {
-      ...DEFAULT_INPUT.bike,
-      frontWheel: { ...DEFAULT_INPUT.bike.frontWheel },
-      rearWheel: { ...DEFAULT_INPUT.bike.rearWheel },
-    },
-  }
-}
-
-/** Restores the full preset when the last selected bike still exists. */
-function createInputFromUserData(data: UserStorageSchema): CalculationInput {
-  const selectedBike = data.savedBikes.find((bike) => bike.id === data.lastSelectedBikeId)
-  return selectedBike === undefined
-    ? createDefaultInput(data.riderWeightKg)
-    : createInputFromBike(selectedBike)
-}
-
-/** A preset stores the whole form state, so selecting it restores every field. */
-function createInputFromBike(bike: BikeProfile): CalculationInput {
-  return {
-    riderWeightKg: bike.riderWeightKg,
-    gearWeightKg: bike.gearWeightKg,
-    surface: bike.surface,
-    luggageDistribution: bike.luggageDistribution,
-    ...resolveProSettings(bike),
-    mtbSuspension: resolveMtbSuspension(bike.bikeType, bike.mtbSuspension) ?? undefined,
-    bike: toBikeSetup(bike),
-  }
-}
-
-function createBikeProfile(name: string, input: CalculationInput): BikeProfile {
-  return {
-    id: createBikeId(),
-    name,
-    ...toBikeSetup(input.bike),
-    ...toRideContext(input),
-    ...resolveProSettings(input),
-    mtbSuspension: resolveMtbSuspension(input.bike.bikeType, input.mtbSuspension) ?? undefined,
-  }
-}
-
-/** Overwrites specs and ride context of an existing preset, keeping its identity. */
-function applyInputToBike(bike: BikeProfile, input: CalculationInput): BikeProfile {
-  return {
-    ...bike,
-    ...toBikeSetup(input.bike),
-    ...toRideContext(input),
-    ...resolveProSettings(input),
-    mtbSuspension: resolveMtbSuspension(input.bike.bikeType, input.mtbSuspension) ?? undefined,
-  }
-}
-
-/** The four calculation-relevant bike fields (identity and ride context excluded). */
-function toBikeSetup(bike: BikeSetup): BikeSetup {
-  return {
-    bikeType: bike.bikeType,
-    bikeWeightKg: bike.bikeWeightKg,
-    frontWheel: { ...bike.frontWheel },
-    rearWheel: { ...bike.rearWheel },
-  }
-}
-
-/** Rider, gear, surface and luggage position — the non-bike half of the input. */
-function toRideContext(
-  input: CalculationInput,
-): Pick<
-  CalculationInput,
-  'riderWeightKg' | 'gearWeightKg' | 'surface' | 'luggageDistribution'
-> {
-  return {
-    riderWeightKg: input.riderWeightKg,
-    gearWeightKg: input.gearWeightKg,
-    surface: input.surface,
-    luggageDistribution: input.luggageDistribution,
-  }
-}
-
-function createBikeId(): string {
-  if (typeof globalThis.crypto?.randomUUID === 'function') {
-    return globalThis.crypto.randomUUID()
-  }
-  return `bike-${Date.now().toString(36)}`
-}
-
-function suggestBikeName(savedBikes: readonly BikeProfile[]): string {
-  return savedBikes.length === 0 ? 'Мой байк' : `Байк ${savedBikes.length + 1}`
 }
 
 export default App

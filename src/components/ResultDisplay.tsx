@@ -1,10 +1,17 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import StarsSupportCard from '@/components/StarsSupportCard'
-import { effectiveMaximumPressureBar } from '@/core/calculator'
 import { resolveProSettings } from '@/core/inputState'
+import {
+  PRESSURE_UNIT_LABELS as UNIT_LABELS,
+  buildTemperatureHint,
+  buildWidthCeilingHint,
+  formatPressure,
+  formatWidthMm,
+} from '@/core/resultFormat'
 import { formatCalculationSummary } from '@/core/shareSummary'
 import { copyTextToClipboard, triggerHapticNotification } from '@/telegram/webApp'
 import type { CalculationInput, PressureResult, PressureUnit } from '@/types/calculator'
+import { trackPressureEvent } from '@/utils/telemetry'
 
 /**
  * Result panel: front and rear pressure, the BAR ⇄ PSI toggle, the contextual
@@ -37,11 +44,6 @@ interface CalloutProps {
   tone: 'info' | 'warning'
   title: string
   children: ReactNode
-}
-
-const UNIT_LABELS: Record<PressureUnit, string> = {
-  bar: 'BAR',
-  psi: 'PSI',
 }
 
 const CALLOUT_BASE_CLASS = 'flex flex-col gap-1 rounded border p-3 text-sm'
@@ -108,6 +110,8 @@ export default function ResultDisplay({ result, unit, input, onToggleUnit }: Res
     copyFeedback !== null && copyFeedback.result === result ? copyFeedback.status : 'idle'
 
   const handleCopy = () => {
+    // Funnel step 3: the tap itself is the signal, so it is reported at once.
+    trackPressureEvent('copy_result', { bike_type: input.bike.bikeType, unit })
     void copyTextToClipboard(summary).then((copied) => {
       setCopyFeedback({ status: copied ? 'copied' : 'failed', result })
       triggerHapticNotification(copied ? 'success' : 'warning')
@@ -202,83 +206,4 @@ function Callout({ tone, title, children }: CalloutProps) {
       <p className={tone === 'info' ? 'text-app-muted' : undefined}>{children}</p>
     </div>
   )
-}
-
-/**
- * "Pump it to X indoors" advice: the indoor gauge pressure that ends up on the
- * riding target once the tire cools/warms to the outside temperature.
- */
-function buildTemperatureHint(
-  result: PressureResult,
-  unit: PressureUnit,
-  inflationTempC: number,
-  ridingTempC: number,
-): string {
-  const front = formatInflation(result.frontInflationBar, result.frontInflationPsi, unit)
-  const rear = formatInflation(result.rearInflationBar, result.rearInflationPsi, unit)
-  const pressureText =
-    front === null || rear === null
-      ? ''
-      : `: перед ${front} · зад ${rear}`
-  const verb = ridingTempC <= inflationTempC ? 'опустится' : 'поднимется'
-
-  return (
-    `Накачать в помещении (${formatTemperatureC(inflationTempC)} °C)${pressureText} ` +
-    `(на улице при ${formatTemperatureC(ridingTempC)} °C давление ${verb} до целевого).`
-  )
-}
-
-/**
- * Explains the casing clamp: the tightest capacity of the clamped wheels is the
- * number the rider has to respect (see `effectiveMaximumPressureBar`).
- */
-function buildWidthCeilingHint(result: PressureResult, input: CalculationInput): string {
-  const ceilings: number[] = []
-  if (result.frontMaxWidthCeilingApplied === true) {
-    ceilings.push(effectiveMaximumPressureBar(input.bike.bikeType, input.bike.frontWheel))
-  }
-  if (result.rearMaxWidthCeilingApplied === true) {
-    ceilings.push(effectiveMaximumPressureBar(input.bike.bikeType, input.bike.rearWheel))
-  }
-
-  if (ceilings.length === 0) {
-    return 'Давление снижено до безопасного предела для этой ширины покрышки.'
-  }
-
-  return (
-    `Для этой ширины покрышки максимум ${Math.min(...ceilings).toFixed(1)} bar` +
-    ' — давление снижено до безопасного предела.'
-  )
-}
-
-function formatInflation(
-  bar: number | undefined,
-  psi: number | undefined,
-  unit: PressureUnit,
-): string | null {
-  if (bar === undefined || psi === undefined) {
-    return null
-  }
-  return `${formatPressure(bar, psi, unit)} ${UNIT_LABELS[unit]}`
-}
-
-/** `+20` / `-10`: the sign makes a temperature change read at a glance. */
-function formatTemperatureC(temperatureC: number): string {
-  return `${temperatureC > 0 ? '+' : ''}${temperatureC}`
-}
-
-/**
- * bar keeps 1 decimal above 1 bar (2 for floatation pressures, matching
- * `@/core/calculator`), psi is an integer.
- */
-function formatPressure(bar: number, psi: number, unit: PressureUnit): string {
-  if (unit === 'psi') {
-    return String(Math.round(psi))
-  }
-  return Math.abs(bar) < 1 ? bar.toFixed(2) : bar.toFixed(1)
-}
-
-/** Effective widths are reported to `0.1` mm (`@/core/calculator` rounds there). */
-function formatWidthMm(widthMm: number): string {
-  return widthMm.toFixed(1)
 }

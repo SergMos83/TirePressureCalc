@@ -54,4 +54,9 @@
 - Summary: заголовок переведён на русский (`Давление в покрышках`) и получил приглушённый подзаголовок «Расчёт по весу и покрышке — точная настройка в Pro»; `APP_TITLE` больше не импортируется в `App.tsx`.
 - Build: ok (`npm.cmd test` 98/98, lint 0 ошибок / 0 предупреждений на 34 файлах, `tsc -b` + `vite build` 39 модулей)
 
+## 2026-12-14 — v2.0 Step 15: VeloGarage Fire-and-Forget Telemetry
+- Files: созданы `.env.example`, `src/types/telemetry.ts`, `src/utils/telemetry.ts`, `src/core/quickPresets.ts`, `src/core/bikeProfile.ts`, `src/core/resultFormat.ts`, `src/hooks/useSavedBikes.ts`, `src/components/QuickPresetsBar.tsx`, `src/core/__tests__/quickPresets.test.ts`; изменены `src/App.tsx`, `src/components/ResultDisplay.tsx`, `src/types/env.d.ts`, `AGENT_LOG.md`.
+- Summary: `trackPressureEvent()` шлёт `POST ${VITE_API_BASE_URL}/api/v1/events` (keepalive, без await, `app_open` один раз за сессию через sessionStorage) с заголовком `x-telegram-init-data`; подключены `app_open`, `preset_select` (полоса «Шоссе 28 / Грэвел 40 / МТБ 2.25"») и `copy_result`, а App/ResultDisplay разнесены на чистые `core`-модули и хук, чтобы все файлы остались < 250 строк.
+- Build: ok (`npm.cmd run build`, lint 0/0, 101/101 тестов)
+
 
